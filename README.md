@@ -23,9 +23,31 @@ npm run dev
 
 Open `http://localhost:3000` in Chrome or Edge. Web Serial is available only in a secure context (HTTPS or localhost).
 
-## ESP32 serial protocol
+## ESP32 firmware
 
-The ESP32 should emit newline-delimited readings:
+The ESP32 sketch is in `firmware/safetrix`. Open the command palette in VS Code and choose **Tasks: Run Task**, then select **Arduino: Compile SAFETRIX ESP32** or **Arduino: Upload SAFETRIX ESP32**. Upload prompts for the serial port and defaults to `COM3`; on Linux, enter a port such as `/dev/ttyUSB0` or `/dev/ttyACM0`.
+
+Install Arduino CLI and the Espressif board core before running the tasks:
+
+```bash
+arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core update-index
+arduino-cli core install esp32:esp32
+```
+
+You can also run the commands directly:
+
+```bash
+cd firmware/safetrix
+arduino-cli compile --fqbn esp32:esp32:esp32 .
+arduino-cli upload -p COM3 --fqbn esp32:esp32:esp32 .
+```
+
+Change `COM3` to your device's serial port if needed.
+
+The firmware runs obstacle detection and its buzzer locally, whether or not a computer or phone is connected. `START_MONITORING` and `STOP_MONITORING` only control serial telemetry. The buzzer is an active buzzer output on GPIO 19 and needs an appropriate driver; it chirps locally at distances below 80 cm and pulses faster at or below 30 cm.
+
+The firmware emits newline-delimited readings:
 
 ```text
 {"distance_cm":45.2,"sensor":"ok","buzzer":"on"}
@@ -33,7 +55,7 @@ The ESP32 should emit newline-delimited readings:
 
 Plain numeric readings such as `45.2` are also accepted. The application never presents `NO_ECHO` or any other invalid reading as safe; it shows sensor status as unavailable.
 
-Commands sent by the dashboard:
+Commands accepted by the firmware:
 
 ```text
 {"command":"START_MONITORING"}
@@ -42,7 +64,7 @@ Commands sent by the dashboard:
 {"command":"BUZZER_OFF"}
 ```
 
-The firmware should return acknowledgement lines as JSON or plain text. Obstacle detection and the buzzer must remain independent of the web connection.
+Commands receive a JSON acknowledgement. `BUZZER_OFF` stops a manual buzzer test, but does not silence local obstacle alerts. The dashboard ignores acknowledgements as sensor readings.
 
 ### Prototype wiring
 

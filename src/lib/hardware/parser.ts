@@ -10,6 +10,7 @@ export function parseSensorLine(line: string): SensorReading | null {
       sensor?: unknown;
       buzzer?: unknown;
     };
+    if (!("distance_cm" in payload) && !("sensor" in payload)) return null;
     const distance =
       typeof payload.distance_cm === "number" && Number.isFinite(payload.distance_cm)
         ? payload.distance_cm

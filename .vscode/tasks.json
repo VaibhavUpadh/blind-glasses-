@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "inputs": [
+    {
+      "id": "arduinoPort",
+      "type": "promptString",
+      "description": "ESP32 serial port (for example COM3 or /dev/ttyUSB0)",
+      "default": "COM3"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "Arduino: Compile SAFETRIX ESP32",
+      "type": "process",
+      "command": "arduino-cli",
+      "args": ["compile", "--fqbn", "esp32:esp32:esp32", "."],
+      "options": {
+        "cwd": "${workspaceFolder}/firmware/safetrix"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Arduino: Upload SAFETRIX ESP32",
+      "type": "process",
+      "command": "arduino-cli",
+      "args": ["upload", "-p", "${input:arduinoPort}", "--fqbn", "esp32:esp32:esp32", "."],
+      "options": {
+        "cwd": "${workspaceFolder}/firmware/safetrix"
+      },
+      "problemMatcher": []
+    }
+  ]
+}
