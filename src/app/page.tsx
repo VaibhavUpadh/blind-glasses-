@@ -22,6 +22,7 @@ import FeaturePages, { type DistancePoint } from "@/components/feature-pages";
 import { useBluetooth } from "@/hooks/useBluetooth";
 import { useGeolocation } from "@/hooks/useGeolocation";
 import { useSerial } from "@/hooks/useSerial";
+import { useLocalWifi, useRemoteWifi } from "@/hooks/useWifi";
 import type { ObstacleState, SensorReading } from "@/types/hardware";
 import { DEFAULT_PREFERENCES, type Preferences } from "@/types/preferences";
 
@@ -51,11 +52,14 @@ const statePresentation: Record<ObstacleState, { label: string; detail: string; 
   unavailable: { label: "SENSOR UNAVAILABLE", detail: "No valid reading", color: "#8892a6" },
 };
 
-function Dashboard({ reading, incoming, connected, bluetoothConnected, preferences, onConnect, onDisconnect, onSendCommand, events, supported, speak }: {
+function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifiConnected, remoteWifiConnected, remoteWifiDeviceOnline, preferences, onConnect, onDisconnect, onSendCommand, events, supported, speak }: {
   reading: SensorReading | null;
   incoming: string[];
   connected: boolean;
   bluetoothConnected: boolean;
+  localWifiConnected: boolean;
+  remoteWifiConnected: boolean;
+  remoteWifiDeviceOnline: boolean;
   preferences: Preferences;
   onConnect: () => void;
   onDisconnect: () => void;
@@ -102,6 +106,7 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, preferenc
           <div className="status-list">
             <div className="status-row"><div><Usb size={17} /><span>USB Serial</span></div><strong className={connected ? "text-active" : ""}>{connected ? "Connected" : "Disconnected"}</strong></div>
             <div className="status-row"><div><Bluetooth size={17} /><span>Bluetooth LE</span></div><strong className={bluetoothConnected ? "text-active" : ""}>{bluetoothConnected ? "Connected" : "Disconnected"}</strong></div>
+            <div className="status-row"><div><Wifi size={17} /><span>Wi-Fi</span></div><strong className={localWifiConnected || remoteWifiConnected ? "text-active" : ""}>{remoteWifiDeviceOnline ? "Remote online" : remoteWifiConnected ? "Relay connected" : localWifiConnected ? "Local connected" : "Disconnected"}</strong></div>
             <div className="status-row"><div><Activity size={17} /><span>Sensor</span></div><strong className={sensorAvailable ? "text-active" : ""}>{reading?.sensor === "no_echo" ? "NO_ECHO" : sensorAvailable ? "Available" : "Unavailable"}</strong></div>
             <div className="status-row"><div><Volume2 size={17} /><span>Buzzer</span></div><strong>{reading?.buzzer ?? "Unknown"}</strong></div>
           </div>
@@ -146,6 +151,8 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, preferenc
 export default function Home() {
   const serial = useSerial();
   const bluetooth = useBluetooth();
+  const localWifi = useLocalWifi();
+  const remoteWifi = useRemoteWifi();
   const gps = useGeolocation();
   const [activeTab, setActiveTab] = useState("Dashboard");
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES);
@@ -186,10 +193,20 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [preferences, preferencesLoaded]);
 
-  const reading = serial.connected ? serial.reading : bluetooth.connected ? bluetooth.reading : serial.reading ?? bluetooth.reading;
+  const reading = serial.connected
+    ? serial.reading
+    : bluetooth.connected
+      ? bluetooth.reading
+      : localWifi.connected
+        ? localWifi.reading
+        : remoteWifi.deviceOnline
+          ? remoteWifi.reading
+          : null;
   const serialError = serial.error ?? bluetooth.error;
   const connected = serial.connected;
   const bluetoothConnected = bluetooth.connected;
+  const localWifiConnected = localWifi.connected;
+  const anyDeviceConnected = connected || bluetoothConnected || localWifiConnected || remoteWifi.relayConnected;
   const state = obstacleState(reading?.distanceCm ?? null, reading?.sensor === "available", preferences);
 
   const speak = useCallback((text: string) => {
@@ -219,8 +236,12 @@ export default function Home() {
       void serial.sendCommand(command);
     } else if (bluetooth.connected) {
       void bluetooth.sendCommand(command);
+    } else if (localWifi.connected) {
+      void localWifi.sendCommand(command);
+    } else if (remoteWifi.relayConnected) {
+      void remoteWifi.sendCommand(command);
     }
-  }, [bluetooth, serial]);
+  }, [bluetooth, localWifi, remoteWifi, serial]);
 
   useEffect(() => {
     if (!reading) return;
@@ -254,6 +275,8 @@ export default function Home() {
   const handleDisconnect = () => {
     if (serial.connected) void serial.disconnect();
     if (bluetooth.connected) bluetooth.disconnect();
+    if (localWifi.connected) localWifi.disconnect();
+    if (remoteWifi.relayConnected) remoteWifi.disconnect();
   };
 
   const historyPoints = useMemo(() => history, [history]);
@@ -283,9 +306,9 @@ export default function Home() {
       <main className="main-content">
         <header className="topbar">
           <div><p className="eyebrow">CONTROL CENTRE</p><h1>{pageHeadings[activeTab] ?? activeTab}</h1></div>
-          <button className={connected || bluetoothConnected ? "connection-pill connected" : "connection-pill"} onClick={connected || bluetoothConnected ? handleDisconnect : handleConnect}>
-            {connected || bluetoothConnected ? <Wifi size={17} /> : <Usb size={17} />}
-            <span>{connected ? "USB Connected" : bluetoothConnected ? "Bluetooth Connected" : "Connect ESP32"}</span>
+          <button className={anyDeviceConnected ? "connection-pill connected" : "connection-pill"} onClick={anyDeviceConnected ? handleDisconnect : handleConnect}>
+            {anyDeviceConnected ? <Wifi size={17} /> : <Usb size={17} />}
+            <span>{connected ? "USB Connected" : bluetoothConnected ? "Bluetooth Connected" : localWifiConnected ? "Wi-Fi Connected" : remoteWifi.deviceOnline ? "ESP32 Online" : remoteWifi.relayConnected ? "Wi-Fi Relay Connected" : "Connect ESP32"}</span>
           </button>
         </header>
 
@@ -298,6 +321,9 @@ export default function Home() {
             incoming={connected ? serial.incoming : bluetooth.incoming}
             connected={connected}
             bluetoothConnected={bluetoothConnected}
+            localWifiConnected={localWifiConnected}
+            remoteWifiConnected={remoteWifi.relayConnected}
+            remoteWifiDeviceOnline={remoteWifi.deviceOnline}
             preferences={preferences}
             onConnect={handleConnect}
             onDisconnect={handleDisconnect}
@@ -317,10 +343,24 @@ export default function Home() {
             bluetoothSupported={bluetooth.supported}
             bluetoothConnected={bluetooth.connected}
             bluetoothDeviceName={bluetooth.deviceName}
+            bluetoothAuthorizedDeviceAvailable={bluetooth.authorizedDeviceAvailable}
             incoming={connected ? serial.incoming : bluetooth.incoming}
             bluetoothError={bluetooth.error}
             onBluetoothConnect={() => void bluetooth.connect()}
+            onBluetoothReconnectAuthorized={() => void bluetooth.reconnectAuthorizedDevice()}
             onBluetoothDisconnect={bluetooth.disconnect}
+            localWifiUrl={localWifi.baseUrl}
+            onLocalWifiUrlChange={localWifi.setBaseUrl}
+            localWifiConnected={localWifi.connected}
+            localWifiError={localWifi.error}
+            onLocalWifiConnect={(url) => void localWifi.connect(url)}
+            onLocalWifiDisconnect={localWifi.disconnect}
+            remoteWifiToken={remoteWifi.token}
+            remoteWifiConnected={remoteWifi.relayConnected}
+            remoteWifiDeviceOnline={remoteWifi.deviceOnline}
+            remoteWifiError={remoteWifi.error}
+            onRemoteWifiConnect={(token) => void remoteWifi.connect(token)}
+            onRemoteWifiDisconnect={remoteWifi.disconnect}
             reading={reading}
             onSendCommand={handleSendCommand}
             history={historyPoints}

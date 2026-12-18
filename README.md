@@ -5,7 +5,7 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 ## Features
 
 - **Dashboard:** Live ultrasonic distance, sensor/buzzer status, warning states, event history, and hardware commands.
-- **Hardware:** ESP32 USB Serial at 115200 baud and Bluetooth LE using the configured SAFETRIX UUIDs.
+- **Hardware:** ESP32 USB Serial at 115200 baud, Bluetooth LE using the configured SAFETRIX UUIDs, direct local Wi-Fi, and a secured remote Wi-Fi relay.
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
 - **AI Vision:** User-started camera preview, explicit still-image capture, and on-demand AI description.
@@ -34,12 +34,15 @@ cp .env.example .env.local
 
 - `OPENAI_API_KEY`: Enables the server-side AI assistant and image analysis.
 - `ORS_API_KEY`: Enables real walking routes through OpenRouteService.
+- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: Store short-lived remote sensor readings and queued commands.
+- `SAFETRIX_DEVICE_TOKEN`: A long random device credential embedded in the private ESP32 secrets header.
+- `SAFETRIX_WEB_TOKEN`: A separate long random key entered in the dashboard Hardware page for remote access.
 
-Never use `NEXT_PUBLIC_` for secrets. For Vercel, add these values under the project’s Environment Variables and redeploy. The API routes validate requests and return explicit errors when providers are unavailable.
+Never use `NEXT_PUBLIC_` for secrets. For remote Wi-Fi, create an Upstash Redis database and add these values under Vercel Project → Settings → Environment Variables, then redeploy. Generate separate random values for the device and web tokens. The browser keeps the web token only in its current tab session. The API routes validate requests and return explicit errors when providers are unavailable.
 
 ## ESP32 firmware
 
-The sketch is in `firmware/safetrix`. Use the VS Code command palette → **Tasks: Run Task** → **Arduino: Compile SAFETRIX ESP32** or **Arduino: Upload SAFETRIX ESP32**. Upload prompts for the serial port and defaults to `COM3`; on Linux, use a port such as `/dev/ttyUSB0` or `/dev/ttyACM0`.
+The sketch is in `firmware/safetrix`. Use the VS Code command palette → **Tasks: Run Task** → **Arduino: Compile SAFETRIX ESP32** or **Arduino: Upload SAFETRIX ESP32**. Tasks use the 3 MB **Huge APP** partition because combined Wi-Fi, TLS, and BLE firmware exceeds the normal 1.2 MB app partition. This partition disables OTA updates. Upload prompts for the serial port and defaults to `COM3`; on Linux, use a port such as `/dev/ttyUSB0` or `/dev/ttyACM0`.
 
 Install Arduino CLI and the Espressif board core:
 
@@ -51,13 +54,24 @@ arduino-cli core install esp32:esp32
 
 The firmware uses the ESP32 Arduino core BLE library. It advertises as `SAFETRIX-ESP32` with service UUID `4fafc201-1fb5-459e-8fcc-c5c9c331914b` and characteristic UUID `beb5483e-36e1-4688-b7f5-ea07361b26a8`.
 
+### Wi-Fi setup
+
+1. Copy `firmware/safetrix/arduino_secrets.example.h` to `firmware/safetrix/arduino_secrets.h`.
+2. Set your Wi-Fi name/password. Never commit the private secrets file.
+3. For direct local Wi-Fi, the firmware exposes `http://safetrix-esp32.local/api/status` on the same LAN. If mDNS is unavailable, find the board's IP address in your router and enter `http://<board-ip>` on the Hardware page. Local Wi-Fi commands and readings do not depend on the cloud relay.
+4. For access from the Vercel site anywhere, set Upstash and Vercel environment keys above, and use the exact same `SAFETRIX_DEVICE_TOKEN` in `arduino_secrets.h`. Firmware posts telemetry over verified HTTPS and polls queued commands; local sensor/buzzer alerts continue independently.
+
+The local direct connection can be blocked by browser private-network or mixed-content restrictions when the dashboard is loaded from public HTTPS. In that case, use BLE/USB for local access or configure the remote relay for Vercel access. Remote Wi-Fi requires the ESP32 to have internet access.
+
 Direct commands:
 
 ```bash
 cd firmware/safetrix
-arduino-cli compile --fqbn esp32:esp32:esp32 .
-arduino-cli upload -p COM3 --fqbn esp32:esp32:esp32 .
+arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
+arduino-cli upload -p COM3 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
 ```
+
+In Arduino IDE, choose **Huge APP (3MB No OTA/1MB SPIFFS)** for **Partition Scheme** before uploading.
 
 It emits newline-delimited readings such as:
 

@@ -19,6 +19,7 @@ import {
   Square,
   Usb,
   Volume2,
+  Wifi,
   X,
 } from "lucide-react";
 import Image from "next/image";
@@ -70,10 +71,24 @@ export interface FeaturePagesProps {
   bluetoothSupported: boolean | null;
   bluetoothConnected: boolean;
   bluetoothDeviceName: string;
+  bluetoothAuthorizedDeviceAvailable: boolean;
   incoming: string[];
   bluetoothError: string | null;
   onBluetoothConnect: () => void;
+  onBluetoothReconnectAuthorized: () => void;
   onBluetoothDisconnect: () => void;
+  localWifiUrl: string;
+  onLocalWifiUrlChange: (value: string) => void;
+  localWifiConnected: boolean;
+  localWifiError: string | null;
+  onLocalWifiConnect: (url: string) => void;
+  onLocalWifiDisconnect: () => void;
+  remoteWifiToken: string;
+  remoteWifiConnected: boolean;
+  remoteWifiDeviceOnline: boolean;
+  remoteWifiError: string | null;
+  onRemoteWifiConnect: (token: string) => void;
+  onRemoteWifiDisconnect: () => void;
   reading: SensorReading | null;
   onSendCommand: (command: string) => void;
   history: DistancePoint[];
@@ -96,6 +111,7 @@ function InfoMessage({ children, error = false }: { children: string; error?: bo
 }
 
 function HardwarePage(props: FeaturePagesProps) {
+  const [remoteTokenInput, setRemoteTokenInput] = useState(props.remoteWifiToken);
   return (
     <section className="feature-page">
       <div className="feature-intro">
@@ -121,16 +137,44 @@ function HardwarePage(props: FeaturePagesProps) {
           <button className="feature-button secondary" onClick={props.bluetoothConnected ? props.onBluetoothDisconnect : props.onBluetoothConnect} disabled={props.bluetoothSupported === false}>
             {props.bluetoothConnected ? "Disconnect Bluetooth" : "Find SAFETRIX-ESP32"}
           </button>
+          {!props.bluetoothConnected && props.bluetoothAuthorizedDeviceAvailable && (
+            <button className="feature-button secondary" onClick={props.onBluetoothReconnectAuthorized}>Reconnect browser-authorized device</button>
+          )}
+          <p className="feature-note">Pairing in your operating system does not grant website access or expose its connection status. Use Find once to authorize this site; supported browsers can then reconnect to that authorized device here.</p>
           <p className="feature-note">BLE requires firmware advertising the configured service and characteristic UUIDs. USB and BLE are not intended to be used simultaneously.</p>
+        </article>
+      </div>
+      <div className="feature-card-grid two">
+        <article className="feature-card">
+          <div className="feature-card-title"><Wifi size={20} /><div><h3>Local Wi-Fi</h3><span>Same network · direct ESP32 connection</span></div></div>
+          <div className="feature-status"><span className={props.localWifiConnected ? "state-indicator active" : "state-indicator"} />{props.localWifiConnected ? "ESP32 reachable" : "Not connected"}</div>
+          <label className="field-label" htmlFor="local-wifi-address">ESP32 address</label>
+          <input id="local-wifi-address" type="url" value={props.localWifiUrl} onChange={(event) => props.onLocalWifiUrlChange(event.target.value)} placeholder="http://safetrix-esp32.local" />
+          {props.localWifiError && <InfoMessage error>{props.localWifiError}</InfoMessage>}
+          <button className="feature-button secondary" onClick={() => props.localWifiConnected ? props.onLocalWifiDisconnect() : props.onLocalWifiConnect(props.localWifiUrl)}>
+            {props.localWifiConnected ? "Disconnect local Wi-Fi" : "Connect to local ESP32"}
+          </button>
+          <p className="feature-note">Your computer/phone and ESP32 must share a Wi-Fi network. Public HTTPS pages may block direct HTTP access to local devices; use BLE or the remote relay if the browser blocks it.</p>
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><Wifi size={20} /><div><h3>Remote Wi-Fi relay</h3><span>ESP32 through internet · Upstash-backed</span></div></div>
+          <div className="feature-status"><span className={props.remoteWifiDeviceOnline ? "state-indicator active" : "state-indicator"} />{props.remoteWifiDeviceOnline ? "ESP32 online" : props.remoteWifiConnected ? "Relay connected · ESP32 offline" : "Not connected"}</div>
+          <label className="field-label" htmlFor="remote-wifi-token">Dashboard access key</label>
+          <input id="remote-wifi-token" type="password" autoComplete="off" value={remoteTokenInput} onChange={(event) => setRemoteTokenInput(event.target.value)} placeholder="Enter your SAFETRIX web access key" />
+          {props.remoteWifiError && <InfoMessage error>{props.remoteWifiError}</InfoMessage>}
+          <button className="feature-button secondary" onClick={() => props.remoteWifiConnected ? props.onRemoteWifiDisconnect() : props.onRemoteWifiConnect(remoteTokenInput)}>
+            {props.remoteWifiConnected ? "Disconnect remote relay" : "Connect remote relay"}
+          </button>
+          <p className="feature-note">Requires Vercel server environment keys and the matching device access key. The key is kept in this browser session only.</p>
         </article>
       </div>
       <article className="feature-card command-card">
         <div className="feature-card-title"><Radio size={20} /><div><h3>Hardware controls</h3><span>Commands are sent to the connected device</span></div></div>
         <div className="button-row">
-          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("START_MONITORING")}>Start telemetry</button>
-          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("STOP_MONITORING")}>Stop telemetry</button>
-          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("BUZZER_TEST")}>Test buzzer</button>
-          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("BUZZER_OFF")}>Stop test</button>
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected && !props.localWifiConnected && !props.remoteWifiConnected} onClick={() => props.onSendCommand("START_MONITORING")}>Start telemetry</button>
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected && !props.localWifiConnected && !props.remoteWifiConnected} onClick={() => props.onSendCommand("STOP_MONITORING")}>Stop telemetry</button>
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected && !props.localWifiConnected && !props.remoteWifiConnected} onClick={() => props.onSendCommand("BUZZER_TEST")}>Test buzzer</button>
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected && !props.localWifiConnected && !props.remoteWifiConnected} onClick={() => props.onSendCommand("BUZZER_OFF")}>Stop test</button>
         </div>
         <p className="feature-note">Start/stop only control telemetry. The firmware keeps local obstacle detection and buzzer alerts active. Device messages appear in the Dashboard log.</p>
       </article>

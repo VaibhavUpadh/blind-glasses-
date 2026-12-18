@@ -35,6 +35,7 @@ interface BluetoothApi {
     filters: Array<{ name: string }>;
     optionalServices: string[];
   }): Promise<BleDevice>;
+  getDevices?(): Promise<BleDevice[]>;
 }
 
 declare global {
@@ -47,6 +48,7 @@ export function useBluetooth() {
   const [supported, setSupported] = useState<boolean | null>(null);
   const [connected, setConnected] = useState(false);
   const [deviceName, setDeviceName] = useState("");
+  const [authorizedDeviceAvailable, setAuthorizedDeviceAvailable] = useState(false);
   const [reading, setReading] = useState<SensorReading | null>(null);
   const [incoming, setIncoming] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -55,8 +57,23 @@ export function useBluetooth() {
   const lineBufferRef = useRef("");
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setSupported(Boolean(navigator.bluetooth)), 0);
-    return () => window.clearTimeout(timer);
+    let active = true;
+    const timer = window.setTimeout(() => {
+      const bluetooth = navigator.bluetooth;
+      setSupported(Boolean(bluetooth));
+      if (!bluetooth?.getDevices) return;
+      void bluetooth.getDevices()
+        .then((devices) => {
+          if (active) setAuthorizedDeviceAvailable(devices.some((device) => device.name === "SAFETRIX-ESP32"));
+        })
+        .catch(() => {
+          if (active) setAuthorizedDeviceAvailable(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   const disconnect = useCallback(() => {
@@ -68,19 +85,9 @@ export function useBluetooth() {
     setDeviceName("");
   }, []);
 
-  const connect = useCallback(async () => {
+  const connectDevice = useCallback(async (device: BleDevice) => {
     setError(null);
-    const bluetooth = navigator.bluetooth;
-    if (!bluetooth) {
-      setError("Web Bluetooth is unavailable in this browser. Try a supported desktop Chrome or Edge browser over HTTPS.");
-      return false;
-    }
-
     try {
-      const device = await bluetooth.requestDevice({
-        filters: [{ name: "SAFETRIX-ESP32" }],
-        optionalServices: [SERVICE_UUID],
-      });
       const server = await device.gatt?.connect();
       if (!server) throw new Error("The selected device does not expose a GATT server.");
       const service = await server.getPrimaryService(SERVICE_UUID);
@@ -109,6 +116,7 @@ export function useBluetooth() {
       characteristicRef.current = characteristic;
       setDeviceName(device.name ?? "SAFETRIX-ESP32");
       setConnected(true);
+      setAuthorizedDeviceAvailable(true);
       return true;
     } catch (connectError) {
       setError(connectError instanceof Error ? connectError.message : "Unable to connect to the Bluetooth device.");
@@ -116,6 +124,47 @@ export function useBluetooth() {
       return false;
     }
   }, [disconnect]);
+
+  const connect = useCallback(async () => {
+    setError(null);
+    const bluetooth = navigator.bluetooth;
+    if (!bluetooth) {
+      setError("Web Bluetooth is unavailable in this browser. Try a supported desktop Chrome or Edge browser over HTTPS.");
+      return false;
+    }
+
+    try {
+      const device = await bluetooth.requestDevice({
+        filters: [{ name: "SAFETRIX-ESP32" }],
+        optionalServices: [SERVICE_UUID],
+      });
+      return await connectDevice(device);
+    } catch (connectError) {
+      setError(connectError instanceof Error ? connectError.message : "Unable to find the SAFETRIX Bluetooth device.");
+      return false;
+    }
+  }, [connectDevice]);
+
+  const reconnectAuthorizedDevice = useCallback(async () => {
+    setError(null);
+    const bluetooth = navigator.bluetooth;
+    if (!bluetooth?.getDevices) {
+      setError("This browser cannot reconnect to previously authorized devices. Use Find SAFETRIX-ESP32 to grant browser access.");
+      return false;
+    }
+    try {
+      const device = (await bluetooth.getDevices()).find((candidate) => candidate.name === "SAFETRIX-ESP32");
+      if (!device) {
+        setAuthorizedDeviceAvailable(false);
+        setError("No SAFETRIX-ESP32 device is authorized for this website yet. Select Find SAFETRIX-ESP32 first.");
+        return false;
+      }
+      return await connectDevice(device);
+    } catch (connectError) {
+      setError(connectError instanceof Error ? connectError.message : "Could not reconnect to the authorized device.");
+      return false;
+    }
+  }, [connectDevice]);
 
   const sendCommand = useCallback(async (command: string) => {
     const characteristic = characteristicRef.current;
@@ -138,5 +187,17 @@ export function useBluetooth() {
 
   useEffect(() => () => disconnect(), [disconnect]);
 
-  return { supported, connected, deviceName, reading, incoming, error, connect, disconnect, sendCommand };
+  return {
+    supported,
+    connected,
+    deviceName,
+    authorizedDeviceAvailable,
+    reading,
+    incoming,
+    error,
+    connect,
+    reconnectAuthorizedDevice,
+    disconnect,
+    sendCommand,
+  };
 }

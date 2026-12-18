@@ -13,7 +13,7 @@
       "label": "Arduino: Compile SAFETRIX ESP32",
       "type": "process",
       "command": "arduino-cli",
-      "args": ["compile", "--fqbn", "esp32:esp32:esp32", "."],
+      "args": ["compile", "--fqbn", "esp32:esp32:esp32:PartitionScheme=huge_app", "."],
       "options": {
         "cwd": "${workspaceFolder}/firmware/safetrix"
       },
@@ -23,7 +23,7 @@
       "label": "Arduino: Upload SAFETRIX ESP32",
       "type": "process",
       "command": "arduino-cli",
-      "args": ["upload", "-p", "${input:arduinoPort}", "--fqbn", "esp32:esp32:esp32", "."],
+      "args": ["upload", "-p", "${input:arduinoPort}", "--fqbn", "esp32:esp32:esp32:PartitionScheme=huge_app", "."],
       "options": {
         "cwd": "${workspaceFolder}/firmware/safetrix"
       },
