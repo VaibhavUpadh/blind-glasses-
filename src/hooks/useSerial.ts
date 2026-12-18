@@ -22,9 +22,7 @@ declare global {
 }
 
 export function useSerial() {
-  const [supported] = useState<boolean | null>(() =>
-    typeof navigator !== "undefined" && Boolean(navigator.serial),
-  );
+  const [supported, setSupported] = useState<boolean | null>(null);
   const [connected, setConnected] = useState(false);
   const [reading, setReading] = useState<SensorReading | null>(null);
   const [incoming, setIncoming] = useState<string[]>([]);
@@ -32,6 +30,11 @@ export function useSerial() {
   const portRef = useRef<SerialPortLike | null>(null);
   const readerTaskRef = useRef<Promise<void> | null>(null);
   const lineBufferRef = useRef("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSupported(Boolean(navigator.serial)), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const appendIncoming = useCallback((line: string) => {
     setIncoming((current) => [`${new Date().toLocaleTimeString()}  ${line}`, ...current].slice(0, 20));

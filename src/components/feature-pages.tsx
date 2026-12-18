@@ -1,0 +1,683 @@
+"use client";
+
+import {
+  AlertTriangle,
+  Bluetooth,
+  Camera,
+  CheckCircle2,
+  CircleHelp,
+  Compass,
+  Crosshair,
+  ImagePlus,
+  MapPin,
+  Mic,
+  Navigation,
+  Radio,
+  Search,
+  Settings2,
+  ShieldAlert,
+  Square,
+  Usb,
+  Volume2,
+  X,
+} from "lucide-react";
+import Image from "next/image";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
+import type { Position } from "@/hooks/useGeolocation";
+import type { SensorReading } from "@/types/hardware";
+import type { Preferences } from "@/types/preferences";
+import { DEFAULT_PREFERENCES } from "@/types/preferences";
+
+export interface DistancePoint {
+  receivedAt: number;
+  distanceCm: number;
+}
+
+interface Destination {
+  name: string;
+  latitude: number;
+  longitude: number;
+}
+
+interface RouteStep {
+  instruction: string;
+  distanceM: number;
+  durationS: number;
+  coordinateIndex: number;
+}
+
+interface WalkingRoute {
+  distanceM: number;
+  durationS: number;
+  coordinates: number[][];
+  steps: RouteStep[];
+}
+
+export interface FeaturePagesProps {
+  activeTab: string;
+  serialSupported: boolean | null;
+  serialConnected: boolean;
+  serialError: string | null;
+  onSerialConnect: () => void;
+  onSerialDisconnect: () => void;
+  bluetoothSupported: boolean | null;
+  bluetoothConnected: boolean;
+  bluetoothDeviceName: string;
+  incoming: string[];
+  bluetoothError: string | null;
+  onBluetoothConnect: () => void;
+  onBluetoothDisconnect: () => void;
+  reading: SensorReading | null;
+  onSendCommand: (command: string) => void;
+  history: DistancePoint[];
+  preferences: Preferences;
+  onPreferencesChange: (changes: Partial<Preferences>) => void;
+  position: Position | null;
+  gpsWatching: boolean;
+  gpsError: string | null;
+  onStartGps: () => void;
+  onStopGps: () => void;
+  speak: (text: string) => void;
+  capturedImage: string | null;
+  onCaptureImage: (image: string | null) => void;
+  lastInstruction: string;
+  onInstructionChange: (instruction: string) => void;
+}
+
+function InfoMessage({ children, error = false }: { children: string; error?: boolean }) {
+  return <div className={error ? "feature-message error" : "feature-message"} role={error ? "alert" : "status"}>{children}</div>;
+}
+
+function HardwarePage(props: FeaturePagesProps) {
+  return (
+    <section className="feature-page">
+      <div className="feature-intro">
+        <p className="eyebrow">DEVICE CONNECTION</p>
+        <h2>Hardware</h2>
+        <p>Connect directly from a supported browser. The ESP32 continues local obstacle detection even when this page is disconnected.</p>
+      </div>
+      <div className="feature-card-grid two">
+        <article className="feature-card">
+          <div className="feature-card-title"><Usb size={20} /><div><h3>USB Serial</h3><span>115200 baud · wired</span></div></div>
+          <div className="feature-status"><span className={props.serialConnected ? "state-indicator active" : "state-indicator"} />{props.serialConnected ? "Connected" : "Disconnected"}</div>
+          {props.serialSupported === false && <InfoMessage error>Web Serial is not supported. Use Chrome or Edge on HTTPS or localhost.</InfoMessage>}
+          {props.serialError && <InfoMessage error>{props.serialError}</InfoMessage>}
+          <button className="feature-button primary" onClick={props.serialConnected ? props.onSerialDisconnect : props.onSerialConnect}>
+            {props.serialConnected ? "Disconnect USB" : "Connect USB device"}
+          </button>
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><Bluetooth size={20} /><div><h3>Bluetooth LE</h3><span>SAFETRIX-ESP32</span></div></div>
+          <div className="feature-status"><span className={props.bluetoothConnected ? "state-indicator active" : "state-indicator"} />{props.bluetoothConnected ? props.bluetoothDeviceName : "Not connected"}</div>
+          {props.bluetoothSupported === false && <InfoMessage error>Web Bluetooth is unavailable in this browser. It requires a supported browser and HTTPS.</InfoMessage>}
+          {props.bluetoothError && <InfoMessage error>{props.bluetoothError}</InfoMessage>}
+          <button className="feature-button secondary" onClick={props.bluetoothConnected ? props.onBluetoothDisconnect : props.onBluetoothConnect} disabled={props.bluetoothSupported === false}>
+            {props.bluetoothConnected ? "Disconnect Bluetooth" : "Find SAFETRIX-ESP32"}
+          </button>
+          <p className="feature-note">BLE requires firmware advertising the configured service and characteristic UUIDs. USB and BLE are not intended to be used simultaneously.</p>
+        </article>
+      </div>
+      <article className="feature-card command-card">
+        <div className="feature-card-title"><Radio size={20} /><div><h3>Hardware controls</h3><span>Commands are sent to the connected device</span></div></div>
+        <div className="button-row">
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("START_MONITORING")}>Start telemetry</button>
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("STOP_MONITORING")}>Stop telemetry</button>
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("BUZZER_TEST")}>Test buzzer</button>
+          <button className="feature-button secondary" disabled={!props.serialConnected && !props.bluetoothConnected} onClick={() => props.onSendCommand("BUZZER_OFF")}>Stop test</button>
+        </div>
+        <p className="feature-note">Start/stop only control telemetry. The firmware keeps local obstacle detection and buzzer alerts active. Device messages appear in the Dashboard log.</p>
+      </article>
+    </section>
+  );
+}
+
+function ObstaclesPage({ history, reading, preferences }: FeaturePagesProps) {
+  const validPoints = history.filter((point) => point.distanceCm >= 0);
+  const chartPoints = useMemo(() => {
+    if (!validPoints.length) return "";
+    const latest = validPoints.slice(-48);
+    const maxValue = Math.max(preferences.cautionCm + 30, ...latest.map((point) => point.distanceCm));
+    return latest
+      .map((point, index) => {
+        const x = latest.length <= 1 ? 0 : (index / (latest.length - 1)) * 100;
+        const y = 100 - (Math.min(maxValue, point.distanceCm) / maxValue) * 100;
+        return `${x},${y}`;
+      })
+      .join(" ");
+  }, [preferences.cautionCm, validPoints]);
+  const distance = reading?.sensor === "available" ? reading.distanceCm : null;
+  const latestEvent = [...validPoints].reverse().find((point) => point.distanceCm <= preferences.warningCm);
+
+  return (
+    <section className="feature-page">
+      <div className="feature-intro">
+        <p className="eyebrow">LOCAL SENSOR FEED</p>
+        <h2>Obstacle monitoring</h2>
+        <p>Immediate readings come from the ESP32 sensor. The single forward-facing ultrasonic sensor cannot determine whether a direction is safe.</p>
+      </div>
+      <div className="feature-card-grid two">
+        <article className="feature-card obstacle-current">
+          <p className="eyebrow">CURRENT DISTANCE</p>
+          <div className="large-reading">{distance === null ? "--" : distance.toFixed(1)}<span>cm</span></div>
+          <div className="feature-status">
+            <span className={distance === null ? "state-indicator" : "state-indicator active"} />
+            {distance === null ? (reading?.sensor === "no_echo" ? "Sensor reports NO_ECHO" : "Sensor unavailable") : "Valid sensor reading"}
+          </div>
+          <div className="mini-thresholds">
+            <span>Critical ≤ {preferences.criticalCm} cm</span>
+            <span>Warning ≤ {preferences.warningCm} cm</span>
+            <span>Caution ≤ {preferences.cautionCm} cm</span>
+          </div>
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><ActivityIcon /><div><h3>Recent distance history</h3><span>Last {Math.min(validPoints.length, 48)} samples</span></div></div>
+          <div className="distance-chart">
+            {chartPoints ? (
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Recent obstacle distance history chart">
+                <line x1="0" x2="100" y1="50" y2="50" className="chart-grid-line" />
+                <polyline points={chartPoints} fill="none" className="chart-data-line" />
+              </svg>
+            ) : <div className="chart-empty">Connect the sensor to collect readings.</div>}
+          </div>
+          <div className="chart-scale"><span>Older</span><span>Recent</span></div>
+        </article>
+      </div>
+      <article className="feature-card">
+        <div className="feature-card-title"><ShieldAlert size={20} /><div><h3>Last close obstacle</h3><span>Only valid ultrasonic readings are listed</span></div></div>
+        {latestEvent ? (
+          <p className="event-detail">{latestEvent.distanceCm.toFixed(1)} cm · {new Date(latestEvent.receivedAt).toLocaleTimeString()}</p>
+        ) : <InfoMessage>No close obstacle event in this session.</InfoMessage>}
+        <p className="safety-notice"><AlertTriangle size={15} /> Prototype thresholds are configurable and are not validated mobility safety distances.</p>
+      </article>
+    </section>
+  );
+}
+
+function ActivityIcon() {
+  return <Crosshair size={20} />;
+}
+
+function haversineMeters(a: Position, b: { latitude: number; longitude: number }) {
+  const radians = (degrees: number) => degrees * Math.PI / 180;
+  const latDelta = radians(b.latitude - a.latitude);
+  const lonDelta = radians(b.longitude - a.longitude);
+  const value = Math.sin(latDelta / 2) ** 2
+    + Math.cos(radians(a.latitude)) * Math.cos(radians(b.latitude)) * Math.sin(lonDelta / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+}
+
+function NavigationPage(props: FeaturePagesProps) {
+  const { position, onInstructionChange, speak } = props;
+  const [query, setQuery] = useState("");
+  const [destinations, setDestinations] = useState<Destination[]>([]);
+  const [selected, setSelected] = useState<Destination | null>(null);
+  const [route, setRoute] = useState<WalkingRoute | null>(null);
+  const [activeStep, setActiveStep] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const findDestination = async (event: FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setDestinations([]);
+    setSelected(null);
+    setRoute(null);
+    try {
+      const response = await fetch(`/api/navigation/search?q=${encodeURIComponent(query)}`);
+      const result = (await response.json()) as { destinations?: Destination[]; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Destination search failed.");
+      setDestinations(result.destinations ?? []);
+      if (!result.destinations?.length) setError("No matching destinations found.");
+    } catch (searchError) {
+      setError(searchError instanceof Error ? searchError.message : "Destination search failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const calculateRoute = async (destination: Destination) => {
+    if (!position) {
+      setError("Start GPS and allow location access before requesting a route.");
+      return;
+    }
+    setSelected(destination);
+    setBusy(true);
+    setError(null);
+    setRoute(null);
+    try {
+      const response = await fetch("/api/navigation/route", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          origin: { latitude: position.latitude, longitude: position.longitude },
+          destination: { latitude: destination.latitude, longitude: destination.longitude },
+        }),
+      });
+      const result = (await response.json()) as WalkingRoute & { error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Could not calculate a walking route.");
+      setRoute(result);
+      setActiveStep(0);
+      const firstStep = result.steps[0]?.instruction ?? "Walking route ready.";
+      onInstructionChange(firstStep);
+      speak(`Walking route ready. ${firstStep}`);
+    } catch (routeError) {
+      setError(routeError instanceof Error ? routeError.message : "Could not calculate a walking route.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!route || !position || route.steps.length < 2 || activeStep >= route.steps.length - 1) return;
+    const nextStep = route.steps[activeStep + 1];
+    const coordinate = route.coordinates[nextStep.coordinateIndex];
+    if (!coordinate || coordinate.length < 2) return;
+    const meters = haversineMeters(position, { latitude: coordinate[1], longitude: coordinate[0] });
+    if (meters > 60) return;
+    const timer = window.setTimeout(() => {
+      setActiveStep((current) => Math.min(current + 1, route.steps.length - 1));
+      onInstructionChange(nextStep.instruction);
+      speak(`Upcoming direction. ${nextStep.instruction}`);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeStep, onInstructionChange, position, route, speak]);
+
+  const repeatInstruction = () => {
+    const instruction = route?.steps[activeStep]?.instruction;
+    if (!instruction) return;
+    onInstructionChange(instruction);
+    speak(instruction);
+  };
+
+  const routeLine = useMemo(() => {
+    if (!route?.coordinates.length) return "";
+    const lons = route.coordinates.map((point) => point[0]);
+    const lats = route.coordinates.map((point) => point[1]);
+    const minLon = Math.min(...lons);
+    const maxLon = Math.max(...lons);
+    const minLat = Math.min(...lats);
+    const maxLat = Math.max(...lats);
+    const lonSpan = maxLon - minLon || 1;
+    const latSpan = maxLat - minLat || 1;
+    return route.coordinates
+      .filter((_, index) => index % Math.max(1, Math.floor(route.coordinates.length / 120)) === 0)
+      .map(([lon, lat]) => `${((lon - minLon) / lonSpan) * 100},${100 - ((lat - minLat) / latSpan) * 100}`)
+      .join(" ");
+  }, [route]);
+
+  return (
+    <section className="feature-page">
+      <div className="feature-intro">
+        <p className="eyebrow">GPS · WALKING ROUTES</p>
+        <h2>Navigation</h2>
+        <p>GPS navigation is separate from ultrasonic obstacle detection. Route guidance cannot assess hazards or whether a turn is safe.</p>
+      </div>
+      <div className="feature-card-grid two">
+        <article className="feature-card">
+          <div className="feature-card-title"><MapPin size={20} /><div><h3>Your location</h3><span>Permission required</span></div></div>
+          {props.position ? (
+            <div className="coordinate-readout">
+              <strong>{props.position.latitude.toFixed(5)}, {props.position.longitude.toFixed(5)}</strong>
+              <span>Accuracy ±{Math.round(props.position.accuracy)} m</span>
+              <span>Speed {props.position.speed === null ? "Unavailable" : `${(props.position.speed * 3.6).toFixed(1)} km/h`}</span>
+            </div>
+          ) : <InfoMessage>Location has not been shared.</InfoMessage>}
+          {props.gpsError && <InfoMessage error>{props.gpsError}</InfoMessage>}
+          <button className="feature-button primary" onClick={props.gpsWatching ? props.onStopGps : props.onStartGps}>{props.gpsWatching ? "Stop GPS" : "Start GPS"}</button>
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><Compass size={20} /><div><h3>Find a destination</h3><span>Search uses OpenStreetMap geocoding</span></div></div>
+          <form className="destination-search" onSubmit={findDestination}>
+            <label className="sr-only" htmlFor="destination-query">Destination</label>
+            <input id="destination-query" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Address or place name" minLength={2} maxLength={160} required />
+            <button type="submit" className="icon-button" disabled={busy} aria-label="Search destinations"><Search size={18} /></button>
+          </form>
+          {destinations.map((destination) => (
+            <button className="destination-result" key={`${destination.latitude}:${destination.longitude}`} onClick={() => void calculateRoute(destination)}>
+              <MapPin size={15} /><span>{destination.name}</span><Navigation size={15} />
+            </button>
+          ))}
+          {error && <InfoMessage error>{error}</InfoMessage>}
+        </article>
+      </div>
+      {route && selected && (
+        <article className="feature-card route-card">
+          <div className="feature-card-title"><Navigation size={20} /><div><h3>Walking route</h3><span>To {selected.name}</span></div></div>
+          <div className="route-summary">
+            <span>{(route.distanceM / 1000).toFixed(1)} km</span>
+            <span>About {Math.round(route.durationS / 60)} min</span>
+          </div>
+          <div className="button-row">
+            <button className="feature-button secondary" onClick={() => void calculateRoute(selected)}>Recalculate walking route</button>
+            <button className="feature-button secondary" onClick={repeatInstruction}><Volume2 size={16} /> Repeat current direction</button>
+          </div>
+          {routeLine && <div className="route-preview" role="img" aria-label="Schematic route line, not a street map"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><polyline points={routeLine} /></svg><span>Schematic route preview · not a map</span></div>}
+          <ol className="turn-list">
+            {route.steps.map((step, index) => (
+              <li className={index === activeStep ? "current" : ""} key={`${index}-${step.instruction}`}>
+                <span>{index + 1}</span><div><strong>{step.instruction}</strong><small>{Math.round(step.distanceM)} m</small></div>
+              </li>
+            ))}
+          </ol>
+        </article>
+      )}
+      {!route && !error && <InfoMessage>Enter a destination and start GPS to request a real walking route. Routing requires an ORS_API_KEY on the server.</InfoMessage>}
+    </section>
+  );
+}
+
+function VisionPage({ capturedImage, onCaptureImage }: FeaturePagesProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [cameraOn, setCameraOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [question, setQuestion] = useState("Describe the visible scene and any readable signs.");
+  const [answer, setAnswer] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    setCameraOn(false);
+  }, []);
+
+  useEffect(() => {
+    if (videoRef.current && streamRef.current) videoRef.current.srcObject = streamRef.current;
+  }, [cameraOn]);
+
+  useEffect(() => () => streamRef.current?.getTracks().forEach((track) => track.stop()), []);
+
+  const startCamera = async () => {
+    setError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError("Camera access is not available in this browser or page context.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      streamRef.current = stream;
+      setCameraOn(true);
+    } catch (cameraError) {
+      setError(cameraError instanceof Error ? cameraError.message : "Camera permission was denied.");
+    }
+  };
+
+  const captureFrame = () => {
+    const video = videoRef.current;
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      setError("Camera is not ready to capture a frame.");
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    const scale = Math.min(1, 1280 / video.videoWidth);
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+    const context = canvas.getContext("2d");
+    if (!context) {
+      setError("Could not prepare the captured image.");
+      return;
+    }
+    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    onCaptureImage(canvas.toDataURL("image/jpeg", 0.78));
+    setAnswer("");
+    setError(null);
+  };
+
+  const describeImage = async () => {
+    if (!capturedImage) {
+      setError("Capture a still image before requesting a description.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: question, imageDataUrl: capturedImage }),
+      });
+      const result = (await response.json()) as { answer?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "Image analysis failed.");
+      setAnswer(result.answer ?? "");
+    } catch (visionError) {
+      setError(visionError instanceof Error ? visionError.message : "Image analysis failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="feature-page">
+      <div className="feature-intro">
+        <p className="eyebrow">CAMERA · EXPLICIT CAPTURE</p>
+        <h2>AI Vision</h2>
+        <p>Camera frames stay in your browser until you explicitly capture and request analysis. AI can miss hazards and must not be used for immediate obstacle detection.</p>
+      </div>
+      <div className="feature-card-grid two">
+        <article className="feature-card camera-card">
+          <div className="feature-card-title"><Camera size={20} /><div><h3>Camera preview</h3><span>{cameraOn ? "Camera is active" : "Camera is off"}</span></div></div>
+          <div className="camera-preview">
+            {cameraOn ? <video ref={videoRef} autoPlay muted playsInline aria-label="Live camera preview" /> : <div className="camera-placeholder"><ImagePlus size={32} /><span>Start the camera when ready</span></div>}
+          </div>
+          <div className="button-row">
+            <button className="feature-button primary" onClick={cameraOn ? stopCamera : () => void startCamera()}>{cameraOn ? <><Square size={15} /> Stop camera</> : <><Camera size={15} /> Start camera</>}</button>
+            <button className="feature-button secondary" onClick={captureFrame} disabled={!cameraOn}>Capture frame</button>
+          </div>
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><ImagePlus size={20} /><div><h3>Ask about a captured frame</h3><span>The image is sent only after you press Analyze</span></div></div>
+          <label className="field-label" htmlFor="vision-question">Question about the image</label>
+          <textarea id="vision-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} rows={3} />
+          {capturedImage ? <div className="captured-image"><Image src={capturedImage} width={640} height={480} unoptimized alt="Most recently captured camera frame" /><button className="icon-button" onClick={() => onCaptureImage(null)} aria-label="Discard captured image"><X size={16} /></button></div> : <InfoMessage>No image captured.</InfoMessage>}
+          <button className="feature-button primary" onClick={() => void describeImage()} disabled={!capturedImage || busy}>{busy ? "Analyzing…" : "Analyze captured image"}</button>
+          {error && <InfoMessage error>{error}</InfoMessage>}
+          {answer && <div className="assistant-answer" aria-live="polite">{answer}</div>}
+        </article>
+      </div>
+    </section>
+  );
+}
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+}
+
+interface SpeechRecognitionResultLike {
+  0: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<SpeechRecognitionResultLike>;
+  resultIndex: number;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  interimResults: boolean;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+
+declare global {
+  interface Window {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  }
+}
+
+function AssistantPage(props: FeaturePagesProps) {
+  const [question, setQuestion] = useState("");
+  const [includeImage, setIncludeImage] = useState(false);
+  const [messages, setMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+
+  useEffect(() => () => recognitionRef.current?.stop(), []);
+
+  const startListening = () => {
+    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setError("Speech recognition is not available in this browser. You can type your question instead.");
+      return;
+    }
+    setError(null);
+    const recognition = new Recognition();
+    recognition.lang = props.preferences.language;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const transcript = event.results[event.resultIndex]?.[0]?.transcript;
+      if (transcript) setQuestion(transcript);
+    };
+    recognition.onerror = (event) => {
+      setError(`Speech recognition error: ${event.error}`);
+      setListening(false);
+    };
+    recognition.onend = () => setListening(false);
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setListening(true);
+    } catch (recognitionError) {
+      setError(recognitionError instanceof Error ? recognitionError.message : "Could not start speech recognition.");
+    }
+  };
+
+  const ask = async (event: FormEvent) => {
+    event.preventDefault();
+    const message = question.trim();
+    if (!message) return;
+    setMessages((current) => [...current, { role: "user", text: message }]);
+    setQuestion("");
+    setBusy(true);
+    setError(null);
+    const sensorContext = props.reading?.sensor === "available" && props.reading.distanceCm !== null
+      ? `Ultrasonic sensor reading: ${props.reading.distanceCm.toFixed(1)} cm`
+      : `Ultrasonic sensor reading: unavailable${props.reading?.sensor === "no_echo" ? " (NO_ECHO)" : ""}`;
+    const locationContext = props.position
+      ? `GPS coordinates: ${props.position.latitude.toFixed(5)}, ${props.position.longitude.toFixed(5)} (accuracy ${Math.round(props.position.accuracy)} m)`
+      : "GPS location: unavailable";
+    const context = `${sensorContext}. ${locationContext}. Last navigation instruction: ${props.lastInstruction || "unavailable"}.`;
+    try {
+      const response = await fetch("/api/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message,
+          context,
+          imageDataUrl: includeImage ? props.capturedImage : undefined,
+        }),
+      });
+      const result = (await response.json()) as { answer?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? "The assistant could not answer.");
+      const answer = result.answer ?? "";
+      setMessages((current) => [...current, { role: "assistant", text: answer }]);
+      props.speak(answer);
+    } catch (assistantError) {
+      setError(assistantError instanceof Error ? assistantError.message : "The assistant could not answer.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="feature-page">
+      <div className="feature-intro">
+        <p className="eyebrow">VOICE · AI CHAT</p>
+        <h2>Assistant</h2>
+        <p>Ask about the current sensor reading, GPS, or an image you captured. AI responses can be inaccurate; immediate alerts remain local.</p>
+      </div>
+      <article className="feature-card assistant-card">
+        <div className="assistant-context">
+          <span><Radio size={15} />{props.reading?.sensor === "available" ? `${props.reading.distanceCm?.toFixed(1)} cm sensor reading` : "Sensor unavailable"}</span>
+          <span><MapPin size={15} />{props.position ? "GPS shared" : "GPS not shared"}</span>
+        </div>
+        <div className="chat-log" aria-live="polite">
+          {messages.length === 0 ? <div className="chat-empty"><Mic size={24} /><span>Try asking “What is my current obstacle distance?”</span></div> : messages.map((message, index) => <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}><strong>{message.role === "user" ? "You" : "SAFETRIX"}</strong><p>{message.text}</p></div>)}
+          {busy && <div className="chat-pending" role="status">Thinking…</div>}
+        </div>
+        <form className="assistant-form" onSubmit={ask}>
+          <label className="sr-only" htmlFor="assistant-question">Ask SAFETRIX</label>
+          <textarea id="assistant-question" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question…" maxLength={2000} rows={2} />
+          <button className={listening ? "icon-button listening" : "icon-button"} type="button" onClick={listening ? () => recognitionRef.current?.stop() : startListening} aria-label={listening ? "Stop listening" : "Start speech input"}><Mic size={18} /></button>
+          <button className="feature-button primary" type="submit" disabled={busy || !question.trim()}>Ask</button>
+        </form>
+        {props.capturedImage && <label className="checkbox-row"><input type="checkbox" checked={includeImage} onChange={(event) => setIncludeImage(event.target.checked)} /> Include my last captured image with this question</label>}
+        {error && <InfoMessage error>{error}</InfoMessage>}
+      </article>
+      <div className="feature-card safety-card"><CircleHelp size={17} /><span>AI may miss hazards and must not be treated as an emergency service or a substitute for established mobility aids.</span></div>
+    </section>
+  );
+}
+
+function SettingsPage({ preferences, onPreferencesChange }: FeaturePagesProps) {
+  const invalidThresholds = !(preferences.criticalCm < preferences.warningCm && preferences.warningCm < preferences.cautionCm);
+  const setNumber = (key: "criticalCm" | "warningCm" | "cautionCm", value: string) => {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed > 0 && parsed <= 500) onPreferencesChange({ [key]: parsed });
+  };
+  return (
+    <section className="feature-page">
+      <div className="feature-intro">
+        <p className="eyebrow">PERSONALIZE YOUR EXPERIENCE</p>
+        <h2>Settings</h2>
+        <p>Thresholds affect browser display and voice alerts only; the ESP32 buzzer thresholds remain set in firmware. These are prototype settings, not validated mobility safety distances.</p>
+      </div>
+      <div className="feature-card-grid two">
+        <article className="feature-card">
+          <div className="feature-card-title"><Settings2 size={20} /><div><h3>Obstacle thresholds</h3><span>Distance in centimetres</span></div></div>
+          <label className="setting-row"><span>Critical at or below</span><input type="number" min="1" max="500" value={preferences.criticalCm} onChange={(event) => setNumber("criticalCm", event.target.value)} /></label>
+          <label className="setting-row"><span>Warning at or below</span><input type="number" min="1" max="500" value={preferences.warningCm} onChange={(event) => setNumber("warningCm", event.target.value)} /></label>
+          <label className="setting-row"><span>Caution at or below</span><input type="number" min="1" max="500" value={preferences.cautionCm} onChange={(event) => setNumber("cautionCm", event.target.value)} /></label>
+          {invalidThresholds && <InfoMessage error>Set thresholds in increasing order: critical, warning, caution.</InfoMessage>}
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><Volume2 size={20} /><div><h3>Voice preferences</h3><span>Speech synthesis and recognition</span></div></div>
+          <label className="setting-row"><span>Voice announcements</span><input type="checkbox" checked={preferences.voiceEnabled} onChange={(event) => onPreferencesChange({ voiceEnabled: event.target.checked })} /></label>
+          <label className="setting-row"><span>Speech rate · {preferences.speechRate.toFixed(1)}</span><input type="range" min="0.6" max="1.5" step="0.1" value={preferences.speechRate} onChange={(event) => onPreferencesChange({ speechRate: Number(event.target.value) })} /></label>
+          <label className="setting-row"><span>Speech volume · {Math.round(preferences.speechVolume * 100)}%</span><input type="range" min="0" max="1" step="0.1" value={preferences.speechVolume} onChange={(event) => onPreferencesChange({ speechVolume: Number(event.target.value) })} /></label>
+          <label className="setting-row"><span>Preferred language</span><select value={preferences.language} onChange={(event) => onPreferencesChange({ language: event.target.value })}><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option><option value="es-ES">Spanish</option><option value="fr-FR">French</option></select></label>
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><ShieldAlert size={20} /><div><h3>Emergency contact</h3><span>Uses your device&apos;s phone app</span></div></div>
+          <label className="field-label" htmlFor="emergency-phone">Phone number</label>
+          <input id="emergency-phone" type="tel" value={preferences.emergencyPhone} onChange={(event) => onPreferencesChange({ emergencyPhone: event.target.value })} placeholder="+1 555 0100" />
+          {preferences.emergencyPhone ? <a className="feature-button secondary emergency-link" href={`tel:${encodeURIComponent(preferences.emergencyPhone)}`}>Call emergency contact</a> : <InfoMessage>Add a number to show the call shortcut.</InfoMessage>}
+        </article>
+        <article className="feature-card privacy-card">
+          <div className="feature-card-title"><CheckCircle2 size={20} /><div><h3>Privacy & safety</h3><span>Important prototype limits</span></div></div>
+          <ul>
+            <li>Camera starts only after permission and is sent for analysis only when you request it.</li>
+            <li>AI provider requests use a server-side API key; sensor alerts run locally.</li>
+            <li>This experimental prototype is not a replacement for a white cane or other established mobility aid.</li>
+          </ul>
+          <button className="text-button" onClick={() => onPreferencesChange(DEFAULT_PREFERENCES)}>Reset preferences</button>
+        </article>
+      </div>
+    </section>
+  );
+}
+
+export default function FeaturePages(props: FeaturePagesProps) {
+  if (props.activeTab === "Hardware") return <HardwarePage {...props} />;
+  if (props.activeTab === "Obstacles") return <ObstaclesPage {...props} />;
+  if (props.activeTab === "Navigation") return <NavigationPage {...props} />;
+  if (props.activeTab === "AI Vision") return <VisionPage {...props} />;
+  if (props.activeTab === "Assistant") return <AssistantPage {...props} />;
+  if (props.activeTab === "Settings") return <SettingsPage {...props} />;
+  return null;
+}
