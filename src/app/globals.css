@@ -211,6 +211,7 @@ button:focus-visible { outline: 3px solid #78aaff; outline-offset: 3px; }
 .assistant-form { display: flex; align-items: flex-end; gap: 8px; }
 .assistant-form textarea { flex: 1; min-height: 44px; max-height: 120px; }
 .assistant-form .feature-button { min-width: 62px; }
+.voice-status { align-self: center; color: #aab4c1; font-size: 11px; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #aab4c1; font-size: 11px; }
 .checkbox-row input, .setting-row input[type="checkbox"] { accent-color: #59d8d2; }
 .safety-card { display: flex; align-items: flex-start; gap: 9px; color: #d6b77c; font-size: 11px; line-height: 1.55; }

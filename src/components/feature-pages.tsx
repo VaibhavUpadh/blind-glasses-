@@ -536,6 +536,7 @@ interface SpeechRecognitionAlternativeLike {
 
 interface SpeechRecognitionResultLike {
   0: SpeechRecognitionAlternativeLike;
+  isFinal?: boolean;
 }
 
 interface SpeechRecognitionEventLike {
@@ -545,6 +546,7 @@ interface SpeechRecognitionEventLike {
 
 interface SpeechRecognitionLike {
   lang: string;
+  continuous: boolean;
   interimResults: boolean;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
@@ -555,6 +557,16 @@ interface SpeechRecognitionLike {
 
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 
+type AssistantModel = "google/gemini-2.5-pro" | "deepseek/deepseek-v4-flash";
+
+const GEMINI_MODEL: AssistantModel = "google/gemini-2.5-pro";
+const DEEPSEEK_MODEL: AssistantModel = "deepseek/deepseek-v4-flash";
+
+function questionAfterWakePhrase(transcript: string): string | null {
+  const match = /\bhey\s+(?:safetrix|safe\s+tricks|safety\s+tricks)\b/i.exec(transcript);
+  return match ? transcript.slice(match.index + match[0].length).replace(/^[\s,.:;!?-]+/, "").trim() : null;
+}
+
 declare global {
   interface Window {
     SpeechRecognition?: SpeechRecognitionConstructor;
@@ -563,59 +575,46 @@ declare global {
 }
 
 function AssistantPage(props: FeaturePagesProps) {
+  const { capturedImage, lastInstruction, position, reading, speak } = props;
   const [question, setQuestion] = useState("");
   const [includeImage, setIncludeImage] = useState(false);
   const [messages, setMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
   const [busy, setBusy] = useState(false);
-  const [listening, setListening] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<"off" | "wake" | "tap">("off");
+  const [wakePrompt, setWakePrompt] = useState("Listening for “Hey SAFETRIX”.");
+  const [model, setModel] = useState<AssistantModel>(DEEPSEEK_MODEL);
   const [error, setError] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const wakeEnabledRef = useRef(false);
+  const awaitingQuestionRef = useRef(false);
+  const spokenQuestionRef = useRef("");
+  const busyRef = useRef(false);
+  const responseTimerRef = useRef<number | null>(null);
+  const restartTimerRef = useRef<number | null>(null);
+  const submitRef = useRef<(message: string) => void>(() => {});
+  const startWakeRef = useRef<() => void>(() => {});
 
-  useEffect(() => () => recognitionRef.current?.stop(), []);
-
-  const startListening = () => {
-    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-    if (!Recognition) {
-      setError("Speech recognition is not available in this browser. You can type your question instead.");
-      return;
-    }
-    setError(null);
-    const recognition = new Recognition();
-    recognition.lang = props.preferences.language;
-    recognition.interimResults = false;
-    recognition.onresult = (event) => {
-      const transcript = event.results[event.resultIndex]?.[0]?.transcript;
-      if (transcript) setQuestion(transcript);
-    };
-    recognition.onerror = (event) => {
-      setError(`Speech recognition error: ${event.error}`);
-      setListening(false);
-    };
-    recognition.onend = () => setListening(false);
-    recognitionRef.current = recognition;
-    try {
-      recognition.start();
-      setListening(true);
-    } catch (recognitionError) {
-      setError(recognitionError instanceof Error ? recognitionError.message : "Could not start speech recognition.");
-    }
-  };
-
-  const ask = async (event: FormEvent) => {
-    event.preventDefault();
-    const message = question.trim();
-    if (!message) return;
+  const askMessage = useCallback(async (rawMessage: string) => {
+    const message = rawMessage.trim();
+    if (!message || busyRef.current) return;
+    busyRef.current = true;
+    awaitingQuestionRef.current = false;
+    spokenQuestionRef.current = "";
+    if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+    responseTimerRef.current = null;
+    if (wakeEnabledRef.current) recognitionRef.current?.stop();
+    setWakePrompt("Listening for “Hey SAFETRIX”.");
     setMessages((current) => [...current, { role: "user", text: message }]);
     setQuestion("");
     setBusy(true);
     setError(null);
-    const sensorContext = props.reading?.sensor === "available" && props.reading.distanceCm !== null
-      ? `Ultrasonic sensor reading: ${props.reading.distanceCm.toFixed(1)} cm`
-      : `Ultrasonic sensor reading: unavailable${props.reading?.sensor === "no_echo" ? " (NO_ECHO)" : ""}`;
-    const locationContext = props.position
-      ? `GPS coordinates: ${props.position.latitude.toFixed(5)}, ${props.position.longitude.toFixed(5)} (accuracy ${Math.round(props.position.accuracy)} m)`
+    const sensorContext = reading?.sensor === "available" && reading.distanceCm !== null
+      ? `Ultrasonic sensor reading: ${reading.distanceCm.toFixed(1)} cm`
+      : `Ultrasonic sensor reading: unavailable${reading?.sensor === "no_echo" ? " (NO_ECHO)" : ""}`;
+    const locationContext = position
+      ? `GPS coordinates: ${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)} (accuracy ${Math.round(position.accuracy)} m)`
       : "GPS location: unavailable";
-    const context = `${sensorContext}. ${locationContext}. Last navigation instruction: ${props.lastInstruction || "unavailable"}.`;
+    const context = `${sensorContext}. ${locationContext}. Last navigation instruction: ${lastInstruction || "unavailable"}.`;
     try {
       const response = await fetch("/api/assistant", {
         method: "POST",
@@ -623,19 +622,225 @@ function AssistantPage(props: FeaturePagesProps) {
         body: JSON.stringify({
           message,
           context,
-          imageDataUrl: includeImage ? props.capturedImage : undefined,
+          model: includeImage && capturedImage ? GEMINI_MODEL : model,
+          imageDataUrl: includeImage ? capturedImage : undefined,
         }),
       });
       const result = (await response.json()) as { answer?: string; error?: string };
       if (!response.ok) throw new Error(result.error ?? "The assistant could not answer.");
       const answer = result.answer ?? "";
       setMessages((current) => [...current, { role: "assistant", text: answer }]);
-      props.speak(answer);
+      speak(answer);
     } catch (assistantError) {
       setError(assistantError instanceof Error ? assistantError.message : "The assistant could not answer.");
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      if (wakeEnabledRef.current) {
+        const resumeWakeAfterSpeech = () => {
+          if (!wakeEnabledRef.current) return;
+          const speech = "speechSynthesis" in window ? window.speechSynthesis : null;
+          if (speech?.speaking || speech?.pending) {
+            restartTimerRef.current = window.setTimeout(resumeWakeAfterSpeech, 300);
+            return;
+          }
+          restartTimerRef.current = window.setTimeout(() => startWakeRef.current(), 400);
+        };
+        restartTimerRef.current = window.setTimeout(resumeWakeAfterSpeech, 300);
+      }
     }
+  }, [capturedImage, includeImage, lastInstruction, model, position, reading, speak]);
+
+  useEffect(() => {
+    submitRef.current = (message) => { void askMessage(message); };
+  }, [askMessage]);
+
+  const startWakeListening = useCallback(() => {
+    if (!wakeEnabledRef.current || busyRef.current || recognitionRef.current) return;
+    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    if (!Recognition) {
+      wakeEnabledRef.current = false;
+      setVoiceMode("off");
+      setError("Wake-word listening is not available in this browser. Use tap-to-talk or type your question.");
+      return;
+    }
+
+    const recognition = new Recognition();
+    recognition.lang = props.preferences.language;
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        const result = event.results[index];
+        const transcript = result?.[0]?.transcript?.trim();
+        if (!transcript || result.isFinal === false) continue;
+
+        let recognizedText = transcript;
+        if (!awaitingQuestionRef.current) {
+          const afterWakePhrase = questionAfterWakePhrase(transcript);
+          if (afterWakePhrase === null) continue;
+          awaitingQuestionRef.current = true;
+          setWakePrompt("Wake phrase heard. Ask your question now.");
+          recognizedText = afterWakePhrase;
+        }
+
+        if (!recognizedText) continue;
+        spokenQuestionRef.current = `${spokenQuestionRef.current} ${recognizedText}`.trim();
+        setQuestion(spokenQuestionRef.current);
+        if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+        responseTimerRef.current = window.setTimeout(() => {
+          const capturedQuestion = spokenQuestionRef.current.trim();
+          if (!capturedQuestion) return;
+          recognitionRef.current?.stop();
+          submitRef.current(capturedQuestion);
+        }, 1400);
+      }
+    };
+    recognition.onerror = (event) => {
+      if (event.error === "no-speech" || event.error === "aborted") return;
+      wakeEnabledRef.current = false;
+      setVoiceMode("off");
+      setError(`Speech recognition error: ${event.error}. Check microphone permission and try again.`);
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
+      if (wakeEnabledRef.current && !busyRef.current && responseTimerRef.current === null) {
+        restartTimerRef.current = window.setTimeout(() => startWakeRef.current(), 400);
+      } else if (!wakeEnabledRef.current) {
+        setVoiceMode("off");
+      }
+    };
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setVoiceMode("wake");
+    } catch (recognitionError) {
+      recognitionRef.current = null;
+      wakeEnabledRef.current = false;
+      setVoiceMode("off");
+      setError(recognitionError instanceof Error ? recognitionError.message : "Could not start wake-word listening.");
+    }
+  }, [props.preferences.language]);
+
+  useEffect(() => {
+    startWakeRef.current = startWakeListening;
+  }, [startWakeListening]);
+
+  const stopVoiceRecognition = () => {
+    wakeEnabledRef.current = false;
+    awaitingQuestionRef.current = false;
+    spokenQuestionRef.current = "";
+    if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+    if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
+    responseTimerRef.current = null;
+    restartTimerRef.current = null;
+    const recognition = recognitionRef.current;
+    recognitionRef.current = null;
+    recognition?.stop();
+    setVoiceMode("off");
+    setQuestion("");
+  };
+
+  useEffect(() => {
+    const pauseWhenHidden = () => {
+      if (document.visibilityState !== "hidden" || !wakeEnabledRef.current) return;
+      wakeEnabledRef.current = false;
+      awaitingQuestionRef.current = false;
+      spokenQuestionRef.current = "";
+      if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+      if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
+      responseTimerRef.current = null;
+      restartTimerRef.current = null;
+      const recognition = recognitionRef.current;
+      recognitionRef.current = null;
+      recognition?.stop();
+      setVoiceMode("off");
+    };
+    document.addEventListener("visibilitychange", pauseWhenHidden);
+    return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
+  }, []);
+
+  const toggleWakeListening = () => {
+    if (wakeEnabledRef.current) {
+      stopVoiceRecognition();
+      return;
+    }
+    setError(null);
+    wakeEnabledRef.current = true;
+    awaitingQuestionRef.current = false;
+    spokenQuestionRef.current = "";
+    const previousRecognition = recognitionRef.current;
+    if (previousRecognition) {
+      recognitionRef.current = null;
+      previousRecognition.stop();
+      restartTimerRef.current = window.setTimeout(() => startWakeRef.current(), 250);
+    } else {
+      startWakeRef.current();
+    }
+  };
+
+  const startTapListening = () => {
+    if (voiceMode === "tap") {
+      stopVoiceRecognition();
+      return;
+    }
+    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setError("Speech recognition is not available in this browser. You can type your question instead.");
+      return;
+    }
+    setError(null);
+    wakeEnabledRef.current = false;
+    awaitingQuestionRef.current = false;
+    if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+    if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
+    responseTimerRef.current = null;
+    restartTimerRef.current = null;
+    const previousRecognition = recognitionRef.current;
+    recognitionRef.current = null;
+    previousRecognition?.stop();
+
+    const recognition = new Recognition();
+    recognition.lang = props.preferences.language;
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const transcript = event.results[event.resultIndex]?.[0]?.transcript;
+      if (transcript) setQuestion(transcript.trim());
+    };
+    recognition.onerror = (event) => {
+      if (event.error !== "no-speech" && event.error !== "aborted") {
+        setError(`Speech recognition error: ${event.error}`);
+      }
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
+      recognitionRef.current = null;
+      setVoiceMode("off");
+    };
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setVoiceMode("tap");
+    } catch (recognitionError) {
+      recognitionRef.current = null;
+      setVoiceMode("off");
+      setError(recognitionError instanceof Error ? recognitionError.message : "Could not start speech input.");
+    }
+  };
+
+  useEffect(() => () => {
+    wakeEnabledRef.current = false;
+    if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
+    if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
+    recognitionRef.current?.stop();
+    recognitionRef.current = null;
+  }, []);
+
+  const ask = (event: FormEvent) => {
+    event.preventDefault();
+    submitRef.current(question);
   };
 
   return (
@@ -643,13 +848,31 @@ function AssistantPage(props: FeaturePagesProps) {
       <div className="feature-intro">
         <p className="eyebrow">VOICE · AI CHAT</p>
         <h2>Assistant</h2>
-        <p>Ask about the current sensor reading, GPS, or an image you captured. AI responses can be inaccurate; immediate alerts remain local.</p>
+        <p>Say “Hey SAFETRIX” followed by a question, or use tap-to-talk. Replies are spoken using your selected browser audio output.</p>
       </div>
       <article className="feature-card assistant-card">
         <div className="assistant-context">
           <span><Radio size={15} />{props.reading?.sensor === "available" ? `${props.reading.distanceCm?.toFixed(1)} cm sensor reading` : "Sensor unavailable"}</span>
           <span><MapPin size={15} />{props.position ? "GPS shared" : "GPS not shared"}</span>
         </div>
+        <label className="setting-row">
+          <span>Assistant model</span>
+          <select value={model} onChange={(event) => {
+            const selectedModel = event.target.value;
+            if (selectedModel === GEMINI_MODEL || selectedModel === DEEPSEEK_MODEL) setModel(selectedModel);
+          }} disabled={busy}>
+            <option value={DEEPSEEK_MODEL}>DeepSeek V4 Flash · faster</option>
+            <option value={GEMINI_MODEL}>Gemini 2.5 Pro · vision</option>
+          </select>
+        </label>
+        <div className="button-row">
+          <button className={`feature-button ${voiceMode === "wake" ? "primary" : "secondary"}`} type="button" onClick={toggleWakeListening} aria-pressed={voiceMode === "wake"}>
+            {voiceMode === "wake" ? <><Square size={15} /> Stop “Hey SAFETRIX”</> : <><Mic size={15} /> Enable “Hey SAFETRIX”</>}
+          </button>
+          {voiceMode === "wake" && <span className="voice-status">{busy ? "SAFETRIX is answering…" : wakePrompt}</span>}
+        </div>
+        {voiceMode === "tap" && <InfoMessage>Listening for your question. Speak now, then press Ask.</InfoMessage>}
+        <InfoMessage>Wake listening works only while this page is open and active. Browser speech recognition may send audio to the browser provider for transcription; SAFETRIX does not store recordings. Spoken answers require Voice announcements to be enabled in Settings and headphones selected as your audio output. Mesh requests use your account credits and may be billed.</InfoMessage>
         <div className="chat-log" aria-live="polite">
           {messages.length === 0 ? <div className="chat-empty"><Mic size={24} /><span>Try asking “What is my current obstacle distance?”</span></div> : messages.map((message, index) => <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}><strong>{message.role === "user" ? "You" : "SAFETRIX"}</strong><p>{message.text}</p></div>)}
           {busy && <div className="chat-pending" role="status">Thinking…</div>}
@@ -657,10 +880,11 @@ function AssistantPage(props: FeaturePagesProps) {
         <form className="assistant-form" onSubmit={ask}>
           <label className="sr-only" htmlFor="assistant-question">Ask SAFETRIX</label>
           <textarea id="assistant-question" value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask a question…" maxLength={2000} rows={2} />
-          <button className={listening ? "icon-button listening" : "icon-button"} type="button" onClick={listening ? () => recognitionRef.current?.stop() : startListening} aria-label={listening ? "Stop listening" : "Start speech input"}><Mic size={18} /></button>
+          <button className={voiceMode === "tap" ? "icon-button listening" : "icon-button"} type="button" onClick={startTapListening} aria-label={voiceMode === "tap" ? "Stop speech input" : "Start tap-to-talk"} aria-pressed={voiceMode === "tap"} disabled={busy}><Mic size={18} /></button>
           <button className="feature-button primary" type="submit" disabled={busy || !question.trim()}>Ask</button>
         </form>
-        {props.capturedImage && <label className="checkbox-row"><input type="checkbox" checked={includeImage} onChange={(event) => setIncludeImage(event.target.checked)} /> Include my last captured image with this question</label>}
+        {props.capturedImage && <label className="checkbox-row"><input type="checkbox" checked={includeImage} onChange={(event) => setIncludeImage(event.target.checked)} /> Include my last captured image with this question (uses Gemini 2.5 Pro)</label>}
+        {!props.preferences.voiceEnabled && <InfoMessage>Turn on Voice announcements in Settings to hear assistant replies.</InfoMessage>}
         {error && <InfoMessage error>{error}</InfoMessage>}
       </article>
       <div className="feature-card safety-card"><CircleHelp size={17} /><span>AI may miss hazards and must not be treated as an emergency service or a substitute for established mobility aids.</span></div>

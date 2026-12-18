@@ -39,7 +39,7 @@ export async function POST(request: Request) {
 
   let response: Response;
   try {
-    response = await fetch("https://api.openrouteservice.org/v2/directions/foot-walking/geojson", {
+    response = await fetch("https://api.heigit.org/openrouteservice/v2/directions/foot-walking/geojson", {
       method: "POST",
       headers: { Authorization: apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -54,7 +54,18 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "The routing service could not be reached." }, { status: 502 });
   }
   if (!response.ok) {
-    return NextResponse.json({ error: "The routing provider could not create a walking route. Check the API key and try again." }, { status: 502 });
+    const reason =
+      response.status === 401 || response.status === 403
+        ? "Check that the ORS_API_KEY is active and has directions access."
+        : response.status === 429
+          ? "The routing service rate limit or quota was reached."
+          : response.status === 410
+            ? "The routing provider endpoint is no longer available."
+          : "Check the destination and try again.";
+    return NextResponse.json(
+      { error: `OpenRouteService rejected the request (HTTP ${response.status}). ${reason}` },
+      { status: 502 },
+    );
   }
 
   let result: {

@@ -9,10 +9,11 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
 - **AI Vision:** User-started camera preview, explicit still-image capture, and on-demand AI description.
-- **Assistant:** Text and supported browser speech input; responses receive current sensor/GPS context and an image only when explicitly selected.
+- **Assistant:** Typed, tap-to-talk, and opt-in “Hey SAFETRIX” voice questions; responses receive current sensor/GPS context and an image only when explicitly selected.
 - **Settings:** Locally saved obstacle thresholds, voice controls, language, and optional emergency phone shortcut.
 
-Navigation uses OpenStreetMap search and OpenRouteService walking directions. AI and walking directions require server-side API keys; without them, the UI shows setup errors rather than mock results.
+Navigation uses OpenStreetMap search and OpenRouteService walking directions through its current `api.heigit.org` endpoint. The AI assistant uses the Mesh API with Gemini 2.5 Pro or DeepSeek V4 Flash; AI and walking directions require server-side API keys and show setup errors rather than mock results when unconfigured.
+The Assistant supports opt-in “Hey SAFETRIX” listening and tap-to-talk in browsers that provide speech recognition. Listening requires microphone permission and an open, active page; browser speech recognition may send audio to the browser provider for transcription. SAFETRIX does not store microphone recordings. Spoken answers use the browser’s speech output device, so connect/select headphones in the device or browser settings.
 Browser threshold settings affect the web dashboard and voice alerts only; the ESP32 firmware's local buzzer thresholds are configured in the sketch.
 
 ## Run locally
@@ -32,7 +33,7 @@ Copy `.env.example` to `.env.local` and add keys only on the server:
 cp .env.example .env.local
 ```
 
-- `OPENAI_API_KEY`: Enables the server-side AI assistant and image analysis.
+- `MESH_API_KEY`: Enables server-side assistant and image requests through Mesh API. Gemini 2.5 Pro is used for image requests; DeepSeek V4 Flash is the default text model.
 - `ORS_API_KEY`: Enables real walking routes through OpenRouteService.
 - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: Store short-lived remote sensor readings and queued commands.
 - `SAFETRIX_DEVICE_TOKEN`: A long random device credential embedded in the private ESP32 secrets header.
