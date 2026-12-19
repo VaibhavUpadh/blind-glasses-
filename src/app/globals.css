@@ -44,8 +44,15 @@ button:focus-visible { outline: 3px solid #78aaff; outline-offset: 3px; }
 .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 22px; }
 .eyebrow { margin: 0 0 5px; color: #7f8999; font-size: 10px; letter-spacing: .16em; font-weight: 800; }
 .topbar h1 { margin: 0; font-size: 28px; letter-spacing: -.03em; }
+.connection-picker { position: relative; }
 .connection-pill { min-height: 44px; border: 1px solid #303846; border-radius: 12px; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #171c25; color: #dce2ea; cursor: pointer; }
 .connection-pill.connected { border-color: rgba(85,215,209,.45); color: #7ee8e2; }
+.connection-menu { position: absolute; z-index: 30; top: calc(100% + 8px); right: 0; width: 260px; padding: 6px; border: 1px solid #303846; border-radius: 12px; background: #171c25; box-shadow: 0 18px 44px rgba(0,0,0,.38); }
+.connection-menu button { width: 100%; min-height: 58px; border: 0; border-radius: 8px; display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: transparent; color: #dce2ea; cursor: pointer; text-align: left; }
+.connection-menu button:hover { background: #202733; }
+.connection-menu button > span { display: flex; flex-direction: column; }
+.connection-menu strong { font-size: 12px; }
+.connection-menu small { margin-top: 3px; color: #929dac; font-size: 10px; }
 .alert-banner { display: flex; align-items: center; gap: 9px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid rgba(255,92,114,.35); border-radius: 10px; background: rgba(255,92,114,.08); color: #ffc1ca; }
 
 .dashboard-grid { display: grid; grid-template-columns: minmax(380px, 1.25fr) minmax(300px, .75fr); gap: 16px; }

@@ -179,6 +179,7 @@ export default function Home() {
   const [managedReading, setManagedReading] = useState<SensorReading | null>(null);
   const [connectionStartedAt, setConnectionStartedAt] = useState<number | null>(null);
   const [uptimeNow, setUptimeNow] = useState(0);
+  const [connectionMenuOpen, setConnectionMenuOpen] = useState(false);
   const wifiTargetRef = useRef<{ mode: "local" | "remote" | "mqtt"; value: string }>({ mode: "local", value: "" });
   const [wifiTargetMode, setWifiTargetMode] = useState<"local" | "remote" | "mqtt">("local");
   const mqttSettingsRef = useRef(mqttWifi.settings);
@@ -356,7 +357,7 @@ export default function Home() {
 
   const handleConnect = () => {
     if (activeTransport) void connectionManager.disconnect();
-    else void connectionManager.connect("usb");
+    else setConnectionMenuOpen((open) => !open);
   };
   const handleDisconnect = () => void connectionManager.disconnect();
   const connectWifi = (mode: "local" | "remote", value: string) => {
@@ -402,10 +403,28 @@ export default function Home() {
       <main className="main-content">
         <header className="topbar">
           <div><p className="eyebrow">CONTROL CENTRE</p><h1>{pageHeadings[activeTab] ?? activeTab}</h1></div>
-          <button className={anyDeviceConnected ? "connection-pill connected" : "connection-pill"} onClick={anyDeviceConnected ? handleDisconnect : handleConnect}>
-            {activeTransport === "wifi" ? <Wifi size={17} /> : activeTransport === "bluetooth" ? <Bluetooth size={17} /> : <Usb size={17} />}
-            <span>{activeTransport === "usb" ? "USB Connected" : activeTransport === "bluetooth" ? "Bluetooth Connected" : activeTransport === "wifi" ? wifiTargetMode === "mqtt" ? "Secure MQTT Connected" : remoteWifi.deviceOnline ? "Wi-Fi Device Online" : remoteWifi.relayConnected ? "Wi-Fi Relay Connected" : "Local Wi-Fi Connected" : "Select connection"}</span>
-          </button>
+          <div className="connection-picker">
+            <button
+              className={anyDeviceConnected ? "connection-pill connected" : "connection-pill"}
+              onClick={anyDeviceConnected ? handleDisconnect : handleConnect}
+              aria-expanded={connectionMenuOpen}
+              aria-haspopup="menu"
+            >
+              {activeTransport === "wifi" ? <Wifi size={17} /> : activeTransport === "bluetooth" ? <Bluetooth size={17} /> : <Usb size={17} />}
+              <span>{activeTransport === "usb" ? "USB Connected" : activeTransport === "bluetooth" ? "Bluetooth Connected" : activeTransport === "wifi" ? wifiTargetMode === "mqtt" ? "Secure MQTT Connected" : remoteWifi.deviceOnline ? "Wi-Fi Device Online" : remoteWifi.relayConnected ? "Wi-Fi Relay Connected" : "Local Wi-Fi Connected" : "Select connection"}</span>
+            </button>
+            {connectionMenuOpen && !activeTransport && (
+              <div className="connection-menu" role="menu" aria-label="Connection options">
+                <button role="menuitem" onClick={() => { setConnectionMenuOpen(false); void connectionManager.connect("usb"); }}><Usb size={18} /><span><strong>USB Serial</strong><small>Direct wired connection</small></span></button>
+                <button role="menuitem" onClick={() => { setConnectionMenuOpen(false); void connectionManager.connect("bluetooth"); }}><Bluetooth size={18} /><span><strong>Bluetooth LE</strong><small>Pair with SAFETRIX-ESP32</small></span></button>
+                <button role="menuitem" onClick={() => {
+                  setConnectionMenuOpen(false);
+                  if (localWifi.baseUrl) connectWifi("local", localWifi.baseUrl);
+                  else setActiveTab("Hardware");
+                }}><Wifi size={18} /><span><strong>Wi-Fi</strong><small>{localWifi.baseUrl ? "Connect saved ESP32 address" : "Configure local or remote Wi-Fi"}</small></span></button>
+              </div>
+            )}
+          </div>
         </header>
 
         {serialError && <div className="alert-banner" role="alert"><ShieldAlert size={18} /><span>{serialError}</span></div>}
