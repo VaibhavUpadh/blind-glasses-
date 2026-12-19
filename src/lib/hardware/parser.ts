@@ -1,6 +1,6 @@
-import type { SensorReading } from "@/types/hardware";
+import type { SensorReading, SensorTransport } from "@/types/hardware";
 
-export function parseSensorLine(line: string): SensorReading | null {
+export function parseSensorLine(line: string, transport: SensorTransport = "unknown"): SensorReading | null {
   const text = line.trim();
   if (!text) return null;
 
@@ -28,6 +28,7 @@ export function parseSensorLine(line: string): SensorReading | null {
       distanceCm: sensor === "available" ? distance : null,
       sensor,
       buzzer: buzzerValue === "on" || buzzerValue === "off" ? buzzerValue : "unknown",
+      transport,
       receivedAt: Date.now(),
       raw: text,
     };
@@ -38,6 +39,7 @@ export function parseSensorLine(line: string): SensorReading | null {
       distanceCm: numeric,
       sensor: "available",
       buzzer: "unknown",
+      transport,
       receivedAt: Date.now(),
       raw: text,
     };

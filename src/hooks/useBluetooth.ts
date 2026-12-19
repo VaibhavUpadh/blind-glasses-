@@ -6,6 +6,7 @@ import type { SensorReading } from "@/types/hardware";
 
 const SERVICE_UUID = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
 const CHARACTERISTIC_UUID = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+const COMMAND_CHARACTERISTIC_UUID = "beb5483f-36e1-4688-b7f5-ea07361b26a8";
 
 interface BleCharacteristic extends EventTarget {
   value?: DataView | null;
@@ -53,7 +54,7 @@ export function useBluetooth() {
   const [incoming, setIncoming] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const deviceRef = useRef<BleDevice | null>(null);
-  const characteristicRef = useRef<BleCharacteristic | null>(null);
+  const commandCharacteristicRef = useRef<BleCharacteristic | null>(null);
   const lineBufferRef = useRef("");
 
   useEffect(() => {
@@ -80,9 +81,10 @@ export function useBluetooth() {
     const device = deviceRef.current;
     if (device?.gatt?.connected) device.gatt.disconnect();
     deviceRef.current = null;
-    characteristicRef.current = null;
+    commandCharacteristicRef.current = null;
     setConnected(false);
     setDeviceName("");
+    setReading(null);
   }, []);
 
   const connectDevice = useCallback(async (device: BleDevice) => {
@@ -92,6 +94,7 @@ export function useBluetooth() {
       if (!server) throw new Error("The selected device does not expose a GATT server.");
       const service = await server.getPrimaryService(SERVICE_UUID);
       const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+      const commandCharacteristic = await service.getCharacteristic(COMMAND_CHARACTERISTIC_UUID);
       await characteristic.startNotifications();
       characteristic.addEventListener("characteristicvaluechanged", () => {
         const value = characteristic.value;
@@ -102,18 +105,18 @@ export function useBluetooth() {
         for (const line of lines) {
           if (!line.trim()) continue;
           setIncoming((current) => [`${new Date().toLocaleTimeString()}  ${line}`, ...current].slice(0, 20));
-          const parsed = parseSensorLine(line);
+          const parsed = parseSensorLine(line, "bluetooth");
           if (parsed) setReading(parsed);
         }
       });
       device.addEventListener("gattserverdisconnected", () => {
         setConnected(false);
         setDeviceName("");
-        characteristicRef.current = null;
+        commandCharacteristicRef.current = null;
         deviceRef.current = null;
       });
       deviceRef.current = device;
-      characteristicRef.current = characteristic;
+      commandCharacteristicRef.current = commandCharacteristic;
       setDeviceName(device.name ?? "SAFETRIX-ESP32");
       setConnected(true);
       setAuthorizedDeviceAvailable(true);
@@ -167,7 +170,7 @@ export function useBluetooth() {
   }, [connectDevice]);
 
   const sendCommand = useCallback(async (command: string) => {
-    const characteristic = characteristicRef.current;
+    const characteristic = commandCharacteristicRef.current;
     if (!characteristic) {
       setError("Connect to the ESP32 over Bluetooth before sending a command.");
       return false;

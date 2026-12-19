@@ -10,28 +10,33 @@ Install Arduino CLI and the Espressif ESP32 board package:
 arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
 arduino-cli core update-index
 arduino-cli core install esp32:esp32
+arduino-cli lib install PubSubClient
 ```
 
 From this directory, compile and upload to the connected board:
 
 ```bash
 arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
-arduino-cli upload -p COM3 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
+arduino-cli upload -p PORT --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
 ```
 
-Replace `COM3` with the board's serial port, such as `/dev/ttyUSB0` or `/dev/ttyACM0` on Linux.
+Replace `PORT` with the actual serial port selected by your operating system; the VS Code upload task prompts for it and does not assume a COM port.
 
 In Arduino IDE, open `safetrix.ino`, select **ESP32 Dev Module**, set **Partition Scheme** to **Huge APP (3MB No OTA/1MB SPIFFS)**, choose the board's port, then click **Verify** and **Upload**.
 
-## Wi-Fi setup
+## Wi-Fi setup and provisioning
 
-Copy `arduino_secrets.example.h` to `arduino_secrets.h` and fill in the Wi-Fi network. The private file is ignored by Git.
+Copy `arduino_secrets.example.h` to `arduino_secrets.h` and set a unique `SAFETRIX_AP_PASSWORD` of at least 12 characters. The private file is ignored by Git. Configure station SSID/password only through the local setup page; they are stored in ESP32 NVS rather than in source code.
 
-The firmware hosts a local status and command API at `http://safetrix-esp32.local` while connected to Wi-Fi. On the dashboard's Hardware page, connect to that URL; if mDNS does not work on your network, use the ESP32's IP address from your router.
+The firmware creates a password-protected `SAFETRIX-XXXX` setup access point and serves a local configuration page at `http://192.168.4.1/`. Join that AP from a phone/computer, open the URL, and submit the home Wi-Fi or phone hotspot SSID/password. The form does not display the password after submission; credentials are sent only to the ESP32 on the protected local AP, stored on-device, and never sent to SAFETRIX cloud services or printed to logs. When station mode connects, the device prints its assigned IP and serves status at `/api/network`, sensor data at `/api/status`, and commands at `/api/command`. `http://safetrix-esp32.local` is also advertised where mDNS works.
 
-For Vercel/remote Wi-Fi, set up Upstash Redis and configure `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SAFETRIX_DEVICE_TOKEN`, and `SAFETRIX_WEB_TOKEN` in the Vercel project. Put the matching device token in `arduino_secrets.h`; enter the web token in the dashboard. The firmware uses HTTPS with the Google Trust Services Root R1 CA and queues remote commands while maintaining local obstacle alerts.
+For the hosted dashboard's remote relay, configure Upstash Redis and the four relay environment variables documented in the root README. Put the matching device token in `arduino_secrets.h`; enter the web token in the Hardware page. Device telemetry/commands use authenticated HTTPS with certificate validation, and local buzzer alerts continue if the relay is offline.
 
-Public HTTPS pages may be blocked from directly fetching a local HTTP device by browser security restrictions. Use the remote relay for the hosted dashboard if that happens.
+### Optional MQTT over TLS/WSS
+
+For MQTT, configure `SAFETRIX_MQTT_HOST`, username/password, topic and the broker's trusted root CA in the private firmware secrets header. The ESP32 publishes readings to the base topic over MQTT/TLS and subscribes to `<topic>/commands`. Configure the Hardware page with the broker's `wss://` URL, same base topic, and a browser credential with least-privilege subscribe access to telemetry and publish access to the command topic. The browser credential is kept in the current tab session. The broker must provide a secure WebSocket listener; the web UI never accepts an unencrypted `ws://` connection. MQTT broker credentials/CA are additional to the Vercel/Upstash relay and are not needed when using that HTTPS relay.
+
+Public HTTPS pages may block requests to a private HTTP ESP32 address because of mixed-content/private-network restrictions. Open the device's setup page on the local network or run the dashboard in an appropriate local secure context for direct access. Otherwise use the authenticated HTTPS relay or MQTT over TLS/WSS.
 
 ## Hardware and protocol
 
@@ -41,8 +46,22 @@ Public HTTPS pages may be blocked from directly fetching a local HTTP device by 
 - Serial baud rate: 115200
 - BLE name: `SAFETRIX-ESP32`
 - BLE service: `4fafc201-1fb5-459e-8fcc-c5c9c331914b`
-- BLE characteristic: `beb5483e-36e1-4688-b7f5-ea07361b26a8`
+- BLE distance/read/notify characteristic: `beb5483e-36e1-4688-b7f5-ea07361b26a8`
+- BLE writable command characteristic: `beb5483f-36e1-4688-b7f5-ea07361b26a8`
 
-The firmware reads the ultrasonic sensor and controls local buzzer alerts even when no browser is connected. Browser telemetry can be stopped without disabling local obstacle detection.
+The firmware reads the ultrasonic sensor using a non-blocking echo sampler and controls local buzzer alerts even when no browser is connected. Browser telemetry can be stopped without disabling local obstacle detection. One dashboard transport is active at a time; switching transports disconnects the previous source before selecting the next.
+
+## Hardware test checklist
+
+The sketch was compiled with Arduino ESP32 core 4.0.0 and PubSubClient 2.8.0. This environment has no ESP32 board, ultrasonic sensor, BLE client, Wi-Fi AP, or MQTT broker attached, so these checks still need real-hardware verification:
+
+- [ ] USB Serial: select the actual browser port, verify 115200 baud JSON readings, test every supported command, unplug/reconnect.
+- [ ] BLE: scan/select SAFETRIX-ESP32, verify notifications, send commands through the writable characteristic, power-cycle and reconnect.
+- [ ] Station Wi-Fi: submit credentials through the setup AP; confirm no password is logged, station IP is printed, and `/api/network` reports connected.
+- [ ] Setup AP: verify password-protected `SAFETRIX-XXXX` and `http://192.168.4.1/` work; configure a hotspot and reconnect.
+- [ ] Local Wi-Fi: verify `/api/status` readings and `/api/command` commands from a compatible local browser context.
+- [ ] Hosted relay: verify Upstash and Vercel tokens, device online freshness, command delivery, and behavior when the internet drops.
+- [ ] MQTT: verify broker CA validation, TLS connection, telemetry topic, WSS dashboard subscription, command topic ACL, and reconnect after network loss.
+- [ ] Exclusive source: switch USB/BLE/Wi-Fi repeatedly and confirm only the selected source updates the shared dashboard.
 
 This experimental prototype is not a safety guarantee or a replacement for a white cane or other established mobility aid.

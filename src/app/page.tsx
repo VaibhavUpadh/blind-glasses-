@@ -23,6 +23,8 @@ import { useBluetooth } from "@/hooks/useBluetooth";
 import { useGeolocation } from "@/hooks/useGeolocation";
 import { useSerial } from "@/hooks/useSerial";
 import { useLocalWifi, useRemoteWifi } from "@/hooks/useWifi";
+import { useMqttWifi } from "@/hooks/useMqttWifi";
+import { ConnectionManager, type TransportId } from "@/lib/hardware/connection-manager";
 import type { ObstacleState, SensorReading } from "@/types/hardware";
 import { DEFAULT_PREFERENCES, type Preferences } from "@/types/preferences";
 
@@ -52,7 +54,7 @@ const statePresentation: Record<ObstacleState, { label: string; detail: string; 
   unavailable: { label: "SENSOR UNAVAILABLE", detail: "No valid reading", color: "#8892a6" },
 };
 
-function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifiConnected, remoteWifiConnected, remoteWifiDeviceOnline, preferences, onConnect, onDisconnect, onSendCommand, events, supported, speak }: {
+function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifiConnected, remoteWifiConnected, remoteWifiDeviceOnline, mqttWifiConnected, activeTransport, connectionUptime, preferences, onConnect, onDisconnect, onSendCommand, events, supported, speak }: {
   reading: SensorReading | null;
   incoming: string[];
   connected: boolean;
@@ -60,6 +62,9 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
   localWifiConnected: boolean;
   remoteWifiConnected: boolean;
   remoteWifiDeviceOnline: boolean;
+  mqttWifiConnected: boolean;
+  activeTransport: TransportId | null;
+  connectionUptime: string;
   preferences: Preferences;
   onConnect: () => void;
   onDisconnect: () => void;
@@ -73,6 +78,7 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
   const state = obstacleState(distance, sensorAvailable, preferences);
   const presentation = statePresentation[state];
   const signalPercent = distance === null ? 0 : Math.max(4, Math.min(100, (distance / 200) * 100));
+  const activeSource = activeTransport === "usb" ? "USB Serial" : activeTransport === "bluetooth" ? "Bluetooth LE" : activeTransport === "wifi" ? "Wi-Fi" : "None";
 
   const testVoice = () => speak("SAFETRIX voice alerts are enabled.");
 
@@ -82,7 +88,7 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
         <article className="panel distance-panel">
           <div className="panel-heading">
             <div><p className="eyebrow">FORWARD OBSTACLE</p><h2>Live distance</h2></div>
-            <span className={`sensor-badge ${sensorAvailable ? "ok" : ""}`}>{connected || bluetoothConnected ? "ESP32 LIVE" : "NOT CONNECTED"}</span>
+            <span className={`sensor-badge ${activeTransport ? "ok" : ""}`}>{activeTransport ? "ESP32 ACTIVE" : "NOT CONNECTED"}</span>
           </div>
           <div className="distance-layout">
             <div className="distance-ring" style={{ "--distance-color": presentation.color, "--signal": `${signalPercent * 3.6}deg` } as React.CSSProperties}>
@@ -106,9 +112,12 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
           <div className="status-list">
             <div className="status-row"><div><Usb size={17} /><span>USB Serial</span></div><strong className={connected ? "text-active" : ""}>{connected ? "Connected" : "Disconnected"}</strong></div>
             <div className="status-row"><div><Bluetooth size={17} /><span>Bluetooth LE</span></div><strong className={bluetoothConnected ? "text-active" : ""}>{bluetoothConnected ? "Connected" : "Disconnected"}</strong></div>
-            <div className="status-row"><div><Wifi size={17} /><span>Wi-Fi</span></div><strong className={localWifiConnected || remoteWifiConnected ? "text-active" : ""}>{remoteWifiDeviceOnline ? "Remote online" : remoteWifiConnected ? "Relay connected" : localWifiConnected ? "Local connected" : "Disconnected"}</strong></div>
+            <div className="status-row"><div><Wifi size={17} /><span>Wi-Fi</span></div><strong className={activeTransport === "wifi" ? "text-active" : ""}>{mqttWifiConnected ? "Secure MQTT" : remoteWifiDeviceOnline ? "Remote online" : remoteWifiConnected ? "Relay connected" : localWifiConnected ? "Local connected" : "Disconnected"}</strong></div>
+            <div className="status-row"><div><Radio size={17} /><span>Active source</span></div><strong className="text-active">{activeSource}</strong></div>
+            <div className="status-row"><div><Activity size={17} /><span>Connection uptime</span></div><strong>{activeTransport ? connectionUptime : "—"}</strong></div>
             <div className="status-row"><div><Activity size={17} /><span>Sensor</span></div><strong className={sensorAvailable ? "text-active" : ""}>{reading?.sensor === "no_echo" ? "NO_ECHO" : sensorAvailable ? "Available" : "Unavailable"}</strong></div>
             <div className="status-row"><div><Volume2 size={17} /><span>Buzzer</span></div><strong>{reading?.buzzer ?? "Unknown"}</strong></div>
+            <div className="status-row"><div><Activity size={17} /><span>Last reading</span></div><strong>{reading ? new Date(reading.receivedAt).toLocaleTimeString() : "—"}</strong></div>
           </div>
           <button className="primary-action" onClick={connected || bluetoothConnected ? onDisconnect : onConnect}>
             {connected || bluetoothConnected ? <Unplug size={18} /> : <Usb size={18} />}
@@ -120,12 +129,12 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
         <article className="panel quick-panel">
           <div className="panel-heading"><div><p className="eyebrow">QUICK CONTROLS</p><h2>Actions</h2></div></div>
           <div className="quick-grid">
-            <button disabled={!connected && !bluetoothConnected} onClick={() => onSendCommand("START_MONITORING")}><Radio size={20} /><span>Start telemetry</span></button>
-            <button disabled={!connected && !bluetoothConnected} onClick={() => onSendCommand("STOP_MONITORING")}><Activity size={20} /><span>Stop telemetry</span></button>
+            <button disabled={!activeTransport} onClick={() => onSendCommand("START_MONITORING")}><Radio size={20} /><span>Start telemetry</span></button>
+            <button disabled={!activeTransport} onClick={() => onSendCommand("STOP_MONITORING")}><Activity size={20} /><span>Stop telemetry</span></button>
             <button onClick={() => speak("Voice alerts can be managed in Settings.")}><Volume2 size={20} /><span>{preferences.voiceEnabled ? "Voice enabled" : "Voice muted"}</span></button>
             <button onClick={testVoice}><Mic size={20} /><span>Test voice</span></button>
-            <button disabled={!connected && !bluetoothConnected} onClick={() => onSendCommand("BUZZER_TEST")}><ShieldAlert size={20} /><span>Test buzzer</span></button>
-            <button disabled={!connected && !bluetoothConnected} onClick={() => onSendCommand("BUZZER_OFF")}><Volume2 size={20} /><span>Stop test</span></button>
+            <button disabled={!activeTransport} onClick={() => onSendCommand("BUZZER_TEST")}><ShieldAlert size={20} /><span>Test buzzer</span></button>
+            <button disabled={!activeTransport} onClick={() => onSendCommand("BUZZER_OFF")}><Volume2 size={20} /><span>Stop test</span></button>
           </div>
         </article>
 
@@ -142,7 +151,7 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
         <div className="panel-heading"><div><p className="eyebrow">LIVE SENSOR FEED</p><h2>Most recent readings</h2></div><span>115200 baud</span></div>
         <div className="serial-log" aria-live="polite">{incoming.length ? incoming.map((line, index) => <code key={`${line}-${index}`}>{line}</code>) : <code>Waiting for ESP32 data…</code>}</div>
         <p className="serial-help">Preferred format: <code>{`{"distance_cm":45.2,"sensor":"ok","buzzer":"on"}`}</code></p>
-        {supported === false && <div className="browser-note">Web Serial requires Chrome or Edge on HTTPS or localhost. A mobile browser may not support serial connections.</div>}
+        {supported === false && <div className="browser-note">Web Serial requires desktop Chrome or Edge on HTTPS or localhost. Android Chrome does not support Web Serial; use BLE or Wi-Fi there.</div>}
       </section>
     </>
   );
@@ -153,7 +162,25 @@ export default function Home() {
   const bluetooth = useBluetooth();
   const localWifi = useLocalWifi();
   const remoteWifi = useRemoteWifi();
+  const mqttWifi = useMqttWifi();
   const gps = useGeolocation();
+  const connectLocalWifi = localWifi.connect;
+  const disconnectLocalWifi = localWifi.disconnect;
+  const sendLocalWifiCommand = localWifi.sendCommand;
+  const connectRemoteWifi = remoteWifi.connect;
+  const disconnectRemoteWifi = remoteWifi.disconnect;
+  const sendRemoteWifiCommand = remoteWifi.sendCommand;
+  const connectMqttWifi = mqttWifi.connect;
+  const disconnectMqttWifi = mqttWifi.disconnect;
+  const sendMqttWifiCommand = mqttWifi.sendCommand;
+  const [connectionManager] = useState(() => new ConnectionManager());
+  const [activeTransport, setActiveTransport] = useState<TransportId | null>(null);
+  const [managedReading, setManagedReading] = useState<SensorReading | null>(null);
+  const [connectionStartedAt, setConnectionStartedAt] = useState<number | null>(null);
+  const [uptimeNow, setUptimeNow] = useState(0);
+  const wifiTargetRef = useRef<{ mode: "local" | "remote" | "mqtt"; value: string }>({ mode: "local", value: "" });
+  const [wifiTargetMode, setWifiTargetMode] = useState<"local" | "remote" | "mqtt">("local");
+  const mqttSettingsRef = useRef(mqttWifi.settings);
   const [activeTab, setActiveTab] = useState("Dashboard");
   const [preferences, setPreferences] = useState<Preferences>(DEFAULT_PREFERENCES);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
@@ -164,6 +191,51 @@ export default function Home() {
   const [lastInstruction, setLastInstruction] = useState("");
   const lastAlertState = useRef<ObstacleState>("unavailable");
   const hasAnnouncedGps = useRef(false);
+
+  useEffect(() => {
+    connectionManager.register("usb", {
+      connect: serial.connect,
+      disconnect: serial.disconnect,
+      sendCommand: serial.sendCommand,
+    });
+    connectionManager.register("bluetooth", {
+      connect: bluetooth.connect,
+      disconnect: bluetooth.disconnect,
+      sendCommand: bluetooth.sendCommand,
+    });
+    connectionManager.register("wifi", {
+      connect: () => wifiTargetRef.current.mode === "local"
+        ? connectLocalWifi(wifiTargetRef.current.value)
+        : wifiTargetRef.current.mode === "remote"
+          ? connectRemoteWifi(wifiTargetRef.current.value)
+          : connectMqttWifi(mqttSettingsRef.current),
+      disconnect: () => {
+        disconnectLocalWifi();
+        disconnectRemoteWifi();
+        disconnectMqttWifi();
+      },
+      sendCommand: (command) => wifiTargetRef.current.mode === "local"
+        ? sendLocalWifiCommand(command)
+        : wifiTargetRef.current.mode === "remote"
+          ? sendRemoteWifiCommand(command)
+          : sendMqttWifiCommand(command),
+    });
+  }, [bluetooth.connect, bluetooth.disconnect, bluetooth.sendCommand, connectLocalWifi, connectMqttWifi, connectRemoteWifi, connectionManager, disconnectLocalWifi, disconnectMqttWifi, disconnectRemoteWifi, sendLocalWifiCommand, sendMqttWifiCommand, sendRemoteWifiCommand, serial.connect, serial.disconnect, serial.sendCommand]);
+
+  useEffect(() => {
+    const unsubscribeConnection = connectionManager.onConnectionChange((transport) => {
+      setActiveTransport(transport);
+      const now = Date.now();
+      setConnectionStartedAt(transport ? now : null);
+      if (transport) setUptimeNow(now);
+      setManagedReading(null);
+    });
+    const unsubscribeReading = connectionManager.onDistanceUpdate(setManagedReading);
+    return () => {
+      unsubscribeConnection();
+      unsubscribeReading();
+    };
+  }, [connectionManager]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -193,21 +265,42 @@ export default function Home() {
     return () => window.clearTimeout(timer);
   }, [preferences, preferencesLoaded]);
 
-  const reading = serial.connected
+  const sourceReading = activeTransport === "usb"
     ? serial.reading
-    : bluetooth.connected
+    : activeTransport === "bluetooth"
       ? bluetooth.reading
-      : localWifi.connected
-        ? localWifi.reading
-        : remoteWifi.deviceOnline
-          ? remoteWifi.reading
-          : null;
+      : activeTransport === "wifi"
+        ? wifiTargetMode === "local" ? localWifi.reading : wifiTargetMode === "remote" ? remoteWifi.reading : mqttWifi.reading
+        : null;
+  const reading = managedReading;
   const serialError = serial.error ?? bluetooth.error;
   const connected = serial.connected;
   const bluetoothConnected = bluetooth.connected;
   const localWifiConnected = localWifi.connected;
-  const anyDeviceConnected = connected || bluetoothConnected || localWifiConnected || remoteWifi.relayConnected;
+  const anyDeviceConnected = activeTransport !== null;
   const state = obstacleState(reading?.distanceCm ?? null, reading?.sensor === "available", preferences);
+
+  useEffect(() => {
+    connectionManager.publishReading(sourceReading);
+  }, [connectionManager, sourceReading]);
+
+  useEffect(() => {
+    if (activeTransport === "usb" && !serial.connected) connectionManager.reportConnection("usb", false);
+    if (activeTransport === "bluetooth" && !bluetooth.connected) connectionManager.reportConnection("bluetooth", false);
+    const wifiConnected = wifiTargetMode === "local"
+      ? localWifi.connected
+      : wifiTargetMode === "remote"
+        ? remoteWifi.relayConnected
+        : mqttWifi.connected;
+    if (activeTransport === "wifi" && !wifiConnected) connectionManager.reportConnection("wifi", false);
+    if (!activeTransport && wifiConnected) connectionManager.reportConnection("wifi", true);
+  }, [activeTransport, bluetooth.connected, connectionManager, localWifi.connected, mqttWifi.connected, remoteWifi.relayConnected, serial.connected, wifiTargetMode]);
+
+  useEffect(() => {
+    if (!activeTransport || !connectionStartedAt) return;
+    const timer = window.setInterval(() => setUptimeNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [activeTransport, connectionStartedAt]);
 
   const speak = useCallback((text: string) => {
     if (!preferences.voiceEnabled || !("speechSynthesis" in window)) return;
@@ -232,16 +325,8 @@ export default function Home() {
   }, [preferences.voiceEnabled]);
 
   const handleSendCommand = useCallback((command: string) => {
-    if (serial.connected) {
-      void serial.sendCommand(command);
-    } else if (bluetooth.connected) {
-      void bluetooth.sendCommand(command);
-    } else if (localWifi.connected) {
-      void localWifi.sendCommand(command);
-    } else if (remoteWifi.relayConnected) {
-      void remoteWifi.sendCommand(command);
-    }
-  }, [bluetooth, localWifi, remoteWifi, serial]);
+    void connectionManager.sendCommand(command);
+  }, [connectionManager]);
 
   useEffect(() => {
     if (!reading) return;
@@ -269,15 +354,24 @@ export default function Home() {
   }, []);
 
   const handleConnect = () => {
-    if (bluetooth.connected) bluetooth.disconnect();
-    else void serial.connect();
+    if (activeTransport) void connectionManager.disconnect();
+    else void connectionManager.connect("usb");
   };
-  const handleDisconnect = () => {
-    if (serial.connected) void serial.disconnect();
-    if (bluetooth.connected) bluetooth.disconnect();
-    if (localWifi.connected) localWifi.disconnect();
-    if (remoteWifi.relayConnected) remoteWifi.disconnect();
+  const handleDisconnect = () => void connectionManager.disconnect();
+  const connectWifi = (mode: "local" | "remote", value: string) => {
+    wifiTargetRef.current = { mode, value };
+    setWifiTargetMode(mode);
+    void connectionManager.connect("wifi");
   };
+  const connectMqtt = () => {
+    mqttSettingsRef.current = mqttWifi.settings;
+    wifiTargetRef.current = { mode: "mqtt", value: "" };
+    setWifiTargetMode("mqtt");
+    void connectionManager.connect("wifi");
+  };
+  const connectionUptime = connectionStartedAt
+    ? `${Math.floor((uptimeNow - connectionStartedAt) / 60000)}m ${Math.floor(((uptimeNow - connectionStartedAt) % 60000) / 1000)}s`
+    : "—";
 
   const historyPoints = useMemo(() => history, [history]);
   const pageHeadings: Record<string, string> = {
@@ -307,8 +401,8 @@ export default function Home() {
         <header className="topbar">
           <div><p className="eyebrow">CONTROL CENTRE</p><h1>{pageHeadings[activeTab] ?? activeTab}</h1></div>
           <button className={anyDeviceConnected ? "connection-pill connected" : "connection-pill"} onClick={anyDeviceConnected ? handleDisconnect : handleConnect}>
-            {anyDeviceConnected ? <Wifi size={17} /> : <Usb size={17} />}
-            <span>{connected ? "USB Connected" : bluetoothConnected ? "Bluetooth Connected" : localWifiConnected ? "Wi-Fi Connected" : remoteWifi.deviceOnline ? "ESP32 Online" : remoteWifi.relayConnected ? "Wi-Fi Relay Connected" : "Connect ESP32"}</span>
+            {activeTransport === "wifi" ? <Wifi size={17} /> : activeTransport === "bluetooth" ? <Bluetooth size={17} /> : <Usb size={17} />}
+            <span>{activeTransport === "usb" ? "USB Connected" : activeTransport === "bluetooth" ? "Bluetooth Connected" : activeTransport === "wifi" ? wifiTargetMode === "mqtt" ? "Secure MQTT Connected" : remoteWifi.deviceOnline ? "Wi-Fi Device Online" : remoteWifi.relayConnected ? "Wi-Fi Relay Connected" : "Local Wi-Fi Connected" : "Select connection"}</span>
           </button>
         </header>
 
@@ -318,12 +412,15 @@ export default function Home() {
         {activeTab === "Dashboard" ? (
           <Dashboard
             reading={reading}
-            incoming={connected ? serial.incoming : bluetooth.incoming}
+            incoming={activeTransport === "usb" ? serial.incoming : activeTransport === "bluetooth" ? bluetooth.incoming : []}
             connected={connected}
             bluetoothConnected={bluetoothConnected}
             localWifiConnected={localWifiConnected}
             remoteWifiConnected={remoteWifi.relayConnected}
             remoteWifiDeviceOnline={remoteWifi.deviceOnline}
+            mqttWifiConnected={mqttWifi.connected}
+            activeTransport={activeTransport}
+            connectionUptime={connectionUptime}
             preferences={preferences}
             onConnect={handleConnect}
             onDisconnect={handleDisconnect}
@@ -337,31 +434,41 @@ export default function Home() {
             activeTab={activeTab}
             serialSupported={serial.supported}
             serialConnected={serial.connected}
+            serialPortDetails={serial.portDetails}
             serialError={serial.error}
-            onSerialConnect={() => void serial.connect()}
-            onSerialDisconnect={() => void serial.disconnect()}
+            onSerialConnect={() => void connectionManager.connect("usb")}
+            onSerialReconnect={() => void connectionManager.connect("usb", serial.reconnect)}
+            onSerialDisconnect={() => void connectionManager.disconnect("usb")}
             bluetoothSupported={bluetooth.supported}
             bluetoothConnected={bluetooth.connected}
             bluetoothDeviceName={bluetooth.deviceName}
             bluetoothAuthorizedDeviceAvailable={bluetooth.authorizedDeviceAvailable}
-            incoming={connected ? serial.incoming : bluetooth.incoming}
+            incoming={activeTransport === "usb" ? serial.incoming : activeTransport === "bluetooth" ? bluetooth.incoming : []}
             bluetoothError={bluetooth.error}
-            onBluetoothConnect={() => void bluetooth.connect()}
-            onBluetoothReconnectAuthorized={() => void bluetooth.reconnectAuthorizedDevice()}
-            onBluetoothDisconnect={bluetooth.disconnect}
+            onBluetoothConnect={() => void connectionManager.connect("bluetooth")}
+            onBluetoothReconnectAuthorized={() => void connectionManager.connect("bluetooth", bluetooth.reconnectAuthorizedDevice)}
+            onBluetoothDisconnect={() => void connectionManager.disconnect("bluetooth")}
             localWifiUrl={localWifi.baseUrl}
+            localWifiDeviceIp={localWifi.deviceIp}
             onLocalWifiUrlChange={localWifi.setBaseUrl}
             localWifiConnected={localWifi.connected}
             localWifiError={localWifi.error}
-            onLocalWifiConnect={(url) => void localWifi.connect(url)}
-            onLocalWifiDisconnect={localWifi.disconnect}
+            onLocalWifiConnect={(url) => connectWifi("local", url)}
+            onLocalWifiDisconnect={() => void connectionManager.disconnect("wifi")}
             remoteWifiToken={remoteWifi.token}
             remoteWifiConnected={remoteWifi.relayConnected}
             remoteWifiDeviceOnline={remoteWifi.deviceOnline}
             remoteWifiError={remoteWifi.error}
-            onRemoteWifiConnect={(token) => void remoteWifi.connect(token)}
-            onRemoteWifiDisconnect={remoteWifi.disconnect}
+            onRemoteWifiConnect={(token) => connectWifi("remote", token)}
+            onRemoteWifiDisconnect={() => void connectionManager.disconnect("wifi")}
+            mqttSettings={mqttWifi.settings}
+            onMqttSettingsChange={mqttWifi.updateSettings}
+            mqttWifiConnected={mqttWifi.connected}
+            mqttWifiError={mqttWifi.error}
+            onMqttWifiConnect={connectMqtt}
+            onMqttWifiDisconnect={() => void connectionManager.disconnect("wifi")}
             reading={reading}
+            activeTransport={activeTransport}
             onSendCommand={handleSendCommand}
             history={historyPoints}
             preferences={preferences}

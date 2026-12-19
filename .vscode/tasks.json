@@ -4,8 +4,7 @@
     {
       "id": "arduinoPort",
       "type": "promptString",
-      "description": "ESP32 serial port (for example COM3 or /dev/ttyUSB0)",
-      "default": "COM3"
+      "description": "Select the ESP32 serial port (for example COM4, /dev/ttyUSB0, or /dev/ttyACM0)"
     }
   ],
   "tasks": [

@@ -5,7 +5,7 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 ## Features
 
 - **Dashboard:** Live ultrasonic distance, sensor/buzzer status, warning states, event history, and hardware commands.
-- **Hardware:** ESP32 USB Serial at 115200 baud, Bluetooth LE using the configured SAFETRIX UUIDs, direct local Wi-Fi, and a secured remote Wi-Fi relay.
+- **Hardware:** One shared ESP32 sensor feed selectable over USB Serial, Bluetooth LE, local station/AP Wi-Fi, authenticated HTTPS cloud relay, or optional MQTT over TLS/WSS.
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
 - **AI Vision:** User-started camera preview, explicit still-image capture, and on-demand AI description.
@@ -43,7 +43,9 @@ Never use `NEXT_PUBLIC_` for secrets. For remote Wi-Fi, create an Upstash Redis 
 
 ## ESP32 firmware
 
-The sketch is in `firmware/safetrix`. Use the VS Code command palette → **Tasks: Run Task** → **Arduino: Compile SAFETRIX ESP32** or **Arduino: Upload SAFETRIX ESP32**. Tasks use the 3 MB **Huge APP** partition because combined Wi-Fi, TLS, and BLE firmware exceeds the normal 1.2 MB app partition. This partition disables OTA updates. Upload prompts for the serial port and defaults to `COM3`; on Linux, use a port such as `/dev/ttyUSB0` or `/dev/ttyACM0`.
+The sketch is in `firmware/safetrix`. Use the VS Code command palette → **Tasks: Run Task** → **Arduino: Compile SAFETRIX ESP32** or **Arduino: Upload SAFETRIX ESP32**. Tasks use the 3 MB **Huge APP** partition because combined Wi-Fi, TLS, and BLE firmware exceeds the normal 1.2 MB app partition. This partition disables OTA updates. Upload prompts for the actual serial port; common examples are `COM4`, `/dev/ttyUSB0`, or `/dev/ttyACM0`.
+
+The firmware creates a password-protected `SAFETRIX-XXXX` Wi-Fi setup AP with a local configuration page at `http://192.168.4.1/`; see [firmware setup and the hardware test checklist](./firmware/safetrix/README.md). Direct local HTTP may be blocked from the HTTPS hosted site by browser security. The cloud relay uses authenticated HTTPS; MQTT/TLS and MQTT-over-WSS are optional and require a configured broker and its CA/credentials. Only one transport is selected as the dashboard's live source at a time. The firmware builds, but the transport checklist still requires verification on physical ESP32 hardware.
 
 Install Arduino CLI and the Espressif board core:
 
@@ -51,26 +53,26 @@ Install Arduino CLI and the Espressif board core:
 arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
 arduino-cli core update-index
 arduino-cli core install esp32:esp32
+arduino-cli lib install PubSubClient
 ```
 
-The firmware uses the ESP32 Arduino core BLE library. It advertises as `SAFETRIX-ESP32` with service UUID `4fafc201-1fb5-459e-8fcc-c5c9c331914b` and characteristic UUID `beb5483e-36e1-4688-b7f5-ea07361b26a8`.
+The firmware uses the ESP32 Arduino core BLE library. It advertises as `SAFETRIX-ESP32` with service UUID `4fafc201-1fb5-459e-8fcc-c5c9c331914b`, read/notify distance characteristic `beb5483e-36e1-4688-b7f5-ea07361b26a8`, and separate writable command characteristic `beb5483f-36e1-4688-b7f5-ea07361b26a8`.
 
 ### Wi-Fi setup
 
-1. Copy `firmware/safetrix/arduino_secrets.example.h` to `firmware/safetrix/arduino_secrets.h`.
-2. Set your Wi-Fi name/password. Never commit the private secrets file.
-3. For direct local Wi-Fi, the firmware exposes `http://safetrix-esp32.local/api/status` on the same LAN. If mDNS is unavailable, find the board's IP address in your router and enter `http://<board-ip>` on the Hardware page. Local Wi-Fi commands and readings do not depend on the cloud relay.
-4. For access from the Vercel site anywhere, set Upstash and Vercel environment keys above, and use the exact same `SAFETRIX_DEVICE_TOKEN` in `arduino_secrets.h`. Firmware posts telemetry over verified HTTPS and polls queued commands; local sensor/buzzer alerts continue independently.
+Copy `firmware/safetrix/arduino_secrets.example.h` to the ignored `arduino_secrets.h`, replace the setup AP password with a unique value of at least 12 characters, then compile and upload. The ESP32 starts a `SAFETRIX-XXXX` access point; join it and open `http://192.168.4.1/` to enter home Wi-Fi/hotspot credentials. They are stored on the device and never sent to SAFETRIX cloud services. Once station mode connects, the ESP32 prints its IP and serves local status/command APIs. The remote hosted relay uses authenticated HTTPS over TLS and requires the Upstash/Vercel variables above.
 
-The local direct connection can be blocked by browser private-network or mixed-content restrictions when the dashboard is loaded from public HTTPS. In that case, use BLE/USB for local access or configure the remote relay for Vercel access. Remote Wi-Fi requires the ESP32 to have internet access.
+Optional MQTT uses TLS from the ESP32 and WSS from the browser. Configure the broker host, CA certificate, credentials and topic in the private firmware header; enter the secure WebSocket URL and a least-privilege browser account in the Hardware page. Local direct HTTP can be blocked when the dashboard is served over public HTTPS; use the HTTPS relay or MQTT/WSS in that case. The firmware test checklist is in [firmware/safetrix/README.md](./firmware/safetrix/README.md).
 
 Direct commands:
 
 ```bash
 cd firmware/safetrix
 arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
-arduino-cli upload -p COM3 --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
+arduino-cli upload -p PORT --fqbn esp32:esp32:esp32:PartitionScheme=huge_app .
 ```
+
+Replace `PORT` with the actual board port. Do not assume a fixed COM port.
 
 In Arduino IDE, choose **Huge APP (3MB No OTA/1MB SPIFFS)** for **Partition Scheme** before uploading.
 

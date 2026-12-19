@@ -10,9 +10,25 @@ export function isAuthorized(request: Request, expected: string | undefined) {
 }
 
 export async function redisCommand<T>(...command: Array<string | number>): Promise<T> {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
+  const configuredUrl = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) throw new Error("Remote Wi-Fi relay is not configured. Set Upstash Redis environment variables.");
+  if (!configuredUrl || !token) throw new Error("Remote Wi-Fi relay is not configured. Set Upstash Redis environment variables.");
+
+  const trimmedUrl = configuredUrl.trim();
+  const unquotedUrl =
+    (trimmedUrl.startsWith('"') && trimmedUrl.endsWith('"')) ||
+    (trimmedUrl.startsWith("'") && trimmedUrl.endsWith("'"))
+      ? trimmedUrl.slice(1, -1).trim()
+      : trimmedUrl;
+  let url: URL;
+  try {
+    url = new URL(unquotedUrl);
+  } catch {
+    throw new Error("UPSTASH_REDIS_REST_URL must be a valid HTTPS REST URL.");
+  }
+  if (url.protocol !== "https:" || url.username || url.password) {
+    throw new Error("UPSTASH_REDIS_REST_URL must be a valid HTTPS REST URL.");
+  }
 
   const response = await fetch(url, {
     method: "POST",

@@ -24,6 +24,7 @@ function parseWifiReading(value: unknown): SensorReading | null {
   if (!parsed) return null;
   return {
     ...parsed,
+    transport: "wifi",
     receivedAt: typeof record.received_at === "number" ? record.received_at : parsed.receivedAt,
   };
 }
@@ -31,28 +32,31 @@ function parseWifiReading(value: unknown): SensorReading | null {
 export function useLocalWifi() {
   const [baseUrl, setBaseUrlState] = useState("");
   const [connected, setConnected] = useState(false);
+  const [deviceIp, setDeviceIp] = useState("");
   const [reading, setReading] = useState<SensorReading | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [enabled, setEnabled] = useState(false);
 
   const poll = useCallback(async (url: string, signal?: AbortSignal) => {
-    const response = await fetch(`${url}/api/status`, {
+    const response = await fetch(`${url}/api/network`, {
       cache: "no-store",
       signal,
     });
     const result = (await response.json()) as {
       reading?: unknown;
       error?: string;
-      distance_cm?: unknown;
-      sensor?: unknown;
-      buzzer?: unknown;
-      received_at?: unknown;
+      ip?: unknown;
+      station_connected?: unknown;
     };
     if (!response.ok) throw new Error(result.error ?? `Device returned HTTP ${response.status}.`);
-    const readingValue = result.reading ?? result;
-    const parsed = parseWifiReading(readingValue);
+    const parsed = parseWifiReading(result.reading);
+    if (parsed) setReading(parsed);
+    if (typeof result.ip === "string") setDeviceIp(result.ip);
+    if (result.station_connected === false) {
+      setConnected(false);
+      throw new Error("ESP32 setup access point is available, but it is not connected to a Wi-Fi network.");
+    }
     if (!parsed) throw new Error("The Wi-Fi device returned an invalid sensor response.");
-    setReading(parsed);
     setConnected(true);
   }, []);
 
@@ -162,7 +166,7 @@ export function useLocalWifi() {
     }
   }, [baseUrl, connected]);
 
-  return { baseUrl, setBaseUrl: setBaseUrlState, connected, reading, error, connect, disconnect, sendCommand };
+  return { baseUrl, setBaseUrl: setBaseUrlState, connected, deviceIp, reading, error, connect, disconnect, sendCommand };
 }
 
 export function useRemoteWifi() {
@@ -196,7 +200,6 @@ export function useRemoteWifi() {
         if (saved && active) {
           tokenRef.current = saved;
           setToken(saved);
-          setEnabled(true);
         }
       } catch {
         if (active) setError("Could not read the saved remote access key from this browser session.");
