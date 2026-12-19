@@ -17,3 +17,4 @@
 #define SAFETRIX_MQTT_TOPIC "safetrix/device"
 // Paste the broker's trusted root CA certificate here when MQTT is enabled.
 #define SAFETRIX_MQTT_ROOT_CA ""
+
