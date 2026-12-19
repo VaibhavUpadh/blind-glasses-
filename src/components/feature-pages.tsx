@@ -33,6 +33,7 @@ import {
 } from "react";
 import type { Position } from "@/hooks/useGeolocation";
 import type { MqttSettings } from "@/hooks/useMqttWifi";
+import type { WifiProvisioningState } from "@/hooks/useBluetooth";
 import type { SensorReading } from "@/types/hardware";
 import type { TransportId } from "@/lib/hardware/connection-manager";
 import type { Preferences } from "@/types/preferences";
@@ -76,6 +77,8 @@ export interface FeaturePagesProps {
   bluetoothConnected: boolean;
   bluetoothDeviceName: string;
   bluetoothAuthorizedDeviceAvailable: boolean;
+  wifiProvisioning: WifiProvisioningState;
+  onWifiProvision: (ssid: string, password: string) => Promise<boolean>;
   incoming: string[];
   bluetoothError: string | null;
   onBluetoothConnect: () => void;
@@ -208,6 +211,104 @@ function HardwarePage(props: FeaturePagesProps) {
           <button className="feature-button secondary" disabled={!props.activeTransport} onClick={() => props.onSendCommand("BUZZER_OFF")}>Stop test</button>
         </div>
         <p className="feature-note">Start/stop only control telemetry. The firmware keeps local obstacle detection and buzzer alerts active. Device messages appear in the Dashboard log.</p>
+      </article>
+    </section>
+  );
+}
+
+function WifiSetupPage(props: FeaturePagesProps) {
+  const [ssid, setSsid] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const submitCredentials = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!props.bluetoothConnected || submitting) return;
+    setSubmitting(true);
+    const submittedSsid = ssid;
+    const submittedPassword = password;
+    setSsid("");
+    setPassword("");
+    try {
+      await props.onWifiProvision(submittedSsid, submittedPassword);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const statusLabel = {
+    idle: "Not configured",
+    connecting: "Connecting",
+    connected: "Connected",
+    failed: "Failed",
+  }[props.wifiProvisioning.status];
+
+  return (
+    <section className="feature-page">
+      <div className="feature-intro">
+        <p className="eyebrow">DEVICE NETWORK</p>
+        <h2>Wi-Fi Setup</h2>
+        <p>Configure the ESP32 over its secured Bluetooth connection. The browser does not save or log your Wi-Fi password; the ESP32 stores it locally.</p>
+      </div>
+      <div className="feature-card-grid two">
+        <article className="feature-card">
+          <div className="feature-card-title"><Bluetooth size={20} /><div><h3>Bluetooth setup link</h3><span>SAFETRIX-ESP32</span></div></div>
+          <div className="feature-status">
+            <span className={props.bluetoothConnected ? "state-indicator active" : "state-indicator"} />
+            {props.bluetoothConnected ? `Connected · ${props.bluetoothDeviceName}` : "Bluetooth not connected"}
+          </div>
+          {props.bluetoothSupported === false && <InfoMessage error>Web Bluetooth is unavailable in this browser. Use a supported browser over HTTPS.</InfoMessage>}
+          {props.bluetoothError && <InfoMessage error>{props.bluetoothError}</InfoMessage>}
+          <button
+            className="feature-button secondary"
+            disabled={props.bluetoothSupported === false}
+            onClick={props.bluetoothConnected ? props.onBluetoothDisconnect : props.onBluetoothConnect}
+          >
+            {props.bluetoothConnected ? "Disconnect Bluetooth" : "Connect ESP32"}
+          </button>
+          <p className="feature-note">If the operating system asks for the pairing passkey, read the current code from the ESP32&apos;s USB Serial Monitor at 115200 baud. Enter it only in the system Bluetooth prompt, never on this page.</p>
+        </article>
+        <article className="feature-card">
+          <div className="feature-card-title"><Wifi size={20} /><div><h3>Wi-Fi status</h3><span>Provisioning result from the ESP32</span></div></div>
+          <div className="feature-status">
+            <span className={props.wifiProvisioning.status === "connected" ? "state-indicator active" : "state-indicator"} />
+            {statusLabel}
+          </div>
+          {props.wifiProvisioning.ip && <p className="feature-note">ESP32 IP address: <strong>{props.wifiProvisioning.ip}</strong></p>}
+          {props.wifiProvisioning.message && <InfoMessage error={props.wifiProvisioning.status === "failed"}>{props.wifiProvisioning.message}</InfoMessage>}
+        </article>
+      </div>
+      <article className="feature-card">
+        <div className="feature-card-title"><Wifi size={20} /><div><h3>Network credentials</h3><span>Send securely over the paired BLE connection</span></div></div>
+        <form onSubmit={submitCredentials} autoComplete="off">
+          <label className="field-label" htmlFor="wifi-setup-ssid">Wi-Fi name (SSID)</label>
+          <input
+            id="wifi-setup-ssid"
+            value={ssid}
+            onChange={(event) => setSsid(event.target.value)}
+            maxLength={32}
+            autoComplete="off"
+            spellCheck={false}
+            required
+            disabled={!props.bluetoothConnected || submitting}
+          />
+          <label className="field-label" htmlFor="wifi-setup-password">Wi-Fi password</label>
+          <input
+            id="wifi-setup-password"
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            minLength={8}
+            maxLength={63}
+            autoComplete="off"
+            required
+            disabled={!props.bluetoothConnected || submitting}
+          />
+          <button className="feature-button primary" type="submit" disabled={!props.bluetoothConnected || submitting}>
+            {submitting ? "Sending settings…" : "Connect ESP32 to Wi-Fi"}
+          </button>
+        </form>
+        <p className="feature-note">You can submit a different network at any time while Bluetooth is connected. Credentials are sent to the ESP32, stored in device NVS, and are not sent to the website or cloud relay.</p>
       </article>
     </section>
   );
@@ -973,6 +1074,7 @@ function SettingsPage({ preferences, onPreferencesChange }: FeaturePagesProps) {
 
 export default function FeaturePages(props: FeaturePagesProps) {
   if (props.activeTab === "Hardware") return <HardwarePage {...props} />;
+  if (props.activeTab === "Wi-Fi Setup") return <WifiSetupPage {...props} />;
   if (props.activeTab === "Obstacles") return <ObstaclesPage {...props} />;
   if (props.activeTab === "Navigation") return <NavigationPage {...props} />;
   if (props.activeTab === "AI Vision") return <VisionPage {...props} />;

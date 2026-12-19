@@ -31,6 +31,7 @@ import { DEFAULT_PREFERENCES, type Preferences } from "@/types/preferences";
 const navItems = [
   { label: "Dashboard", icon: CircleGauge },
   { label: "Hardware", icon: Cpu },
+  { label: "Wi-Fi Setup", icon: Wifi },
   { label: "Obstacles", icon: ShieldAlert },
   { label: "Navigation", icon: Navigation },
   { label: "AI Vision", icon: Camera },
@@ -377,6 +378,7 @@ export default function Home() {
   const pageHeadings: Record<string, string> = {
     Dashboard: "Good afternoon",
     Hardware: "Hardware",
+    "Wi-Fi Setup": "Wi-Fi Setup",
     Obstacles: "Obstacle monitoring",
     Navigation: "Navigation",
     "AI Vision": "AI Vision",
@@ -443,6 +445,8 @@ export default function Home() {
             bluetoothConnected={bluetooth.connected}
             bluetoothDeviceName={bluetooth.deviceName}
             bluetoothAuthorizedDeviceAvailable={bluetooth.authorizedDeviceAvailable}
+            wifiProvisioning={bluetooth.wifiProvisioning}
+            onWifiProvision={bluetooth.provisionWifi}
             incoming={activeTransport === "usb" ? serial.incoming : activeTransport === "bluetooth" ? bluetooth.incoming : []}
             bluetoothError={bluetooth.error}
             onBluetoothConnect={() => void connectionManager.connect("bluetooth")}

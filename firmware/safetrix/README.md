@@ -26,7 +26,11 @@ In Arduino IDE, open `safetrix.ino`, select **ESP32 Dev Module**, set **Partitio
 
 ## Wi-Fi setup and provisioning
 
-Copy `arduino_secrets.example.h` to `arduino_secrets.h` and set a unique `SAFETRIX_AP_PASSWORD` of at least 12 characters. The private file is ignored by Git. Configure station SSID/password only through the local setup page; they are stored in ESP32 NVS rather than in source code.
+Copy `arduino_secrets.example.h` to `arduino_secrets.h` and set a unique `SAFETRIX_AP_PASSWORD` of at least 12 characters. The private file is ignored by Git. Configure station SSID/password through the dashboard's Wi-Fi Setup page over BLE or through the local setup page; they are stored in ESP32 NVS rather than in source code.
+
+### BLE provisioning from the dashboard
+
+Open the USB Serial Monitor at 115200 baud after boot and note the temporary six-digit BLE pairing passkey. In the dashboard, open **Wi-Fi Setup**, connect to `SAFETRIX-ESP32`, and enter the passkey only in the operating system's Bluetooth pairing prompt if requested. Submit the network SSID/password on the page. The Wi-Fi write characteristic requires bonded BLE encryption with MITM authentication. The browser clears its input fields after the write and does not place the credentials in the dashboard log, browser storage, or cloud requests. The ESP32 stores them in NVS and sends connecting/connected/failed status and its station IP back through BLE. Repeat the form to switch networks.
 
 The firmware creates a password-protected `SAFETRIX-XXXX` setup access point and serves a local configuration page at `http://192.168.4.1/`. Join that AP from a phone/computer, open the URL, and submit the home Wi-Fi or phone hotspot SSID/password. The form does not display the password after submission; credentials are sent only to the ESP32 on the protected local AP, stored on-device, and never sent to SAFETRIX cloud services or printed to logs. When station mode connects, the device prints its assigned IP and serves status at `/api/network`, sensor data at `/api/status`, and commands at `/api/command`. `http://safetrix-esp32.local` is also advertised where mDNS works.
 
@@ -48,6 +52,8 @@ Public HTTPS pages may block requests to a private HTTP ESP32 address because of
 - BLE service: `4fafc201-1fb5-459e-8fcc-c5c9c331914b`
 - BLE distance/read/notify characteristic: `beb5483e-36e1-4688-b7f5-ea07361b26a8`
 - BLE writable command characteristic: `beb5483f-36e1-4688-b7f5-ea07361b26a8`
+- BLE authenticated Wi-Fi provisioning characteristic: `beb54840-36e1-4688-b7f5-ea07361b26a8`
+- BLE Wi-Fi status/read/notify characteristic: `beb54841-36e1-4688-b7f5-ea07361b26a8`
 
 The firmware reads the ultrasonic sensor using a non-blocking echo sampler and controls local buzzer alerts even when no browser is connected. Browser telemetry can be stopped without disabling local obstacle detection. One dashboard transport is active at a time; switching transports disconnects the previous source before selecting the next.
 
@@ -57,6 +63,7 @@ The sketch was compiled with Arduino ESP32 core 4.0.0 and PubSubClient 2.8.0. Th
 
 - [ ] USB Serial: select the actual browser port, verify 115200 baud JSON readings, test every supported command, unplug/reconnect.
 - [ ] BLE: scan/select SAFETRIX-ESP32, verify notifications, send commands through the writable characteristic, power-cycle and reconnect.
+- [ ] BLE Wi-Fi provisioning: enter the boot passkey in the system prompt, set a network, verify connecting/connected/failed status and IP, then change networks; confirm credentials never appear in browser/serial logs.
 - [ ] Station Wi-Fi: submit credentials through the setup AP; confirm no password is logged, station IP is printed, and `/api/network` reports connected.
 - [ ] Setup AP: verify password-protected `SAFETRIX-XXXX` and `http://192.168.4.1/` work; configure a hotspot and reconnect.
 - [ ] Local Wi-Fi: verify `/api/status` readings and `/api/command` commands from a compatible local browser context.

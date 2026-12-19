@@ -6,6 +6,7 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 
 - **Dashboard:** Live ultrasonic distance, sensor/buzzer status, warning states, event history, and hardware commands.
 - **Hardware:** One shared ESP32 sensor feed selectable over USB Serial, Bluetooth LE, local station/AP Wi-Fi, authenticated HTTPS cloud relay, or optional MQTT over TLS/WSS.
+- **Wi-Fi Setup:** A separate page provisions network credentials to the ESP32 over authenticated BLE and displays connection state and IP address.
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
 - **AI Vision:** User-started camera preview, explicit still-image capture, and on-demand AI description.
@@ -41,6 +42,10 @@ cp .env.example .env.local
 
 Never use `NEXT_PUBLIC_` for secrets. For remote Wi-Fi, create an Upstash Redis database and add these values under Vercel Project → Settings → Environment Variables, then redeploy. Generate separate random values for the device and web tokens. The browser keeps the web token only in its current tab session. The API routes validate requests and return explicit errors when providers are unavailable.
 
+### Deploy to Vercel
+
+Import the GitHub repository into Vercel and keep the detected **Next.js** framework and `npm run build` build command. Add the server environment variables above to the intended Vercel environments, then deploy; redeploy after changing environment variables. Once Git integration is enabled, pushes to the configured production branch deploy automatically. BLE Wi-Fi provisioning sends credentials directly between the browser and ESP32 and does not require adding Wi-Fi passwords to Vercel.
+
 ## ESP32 firmware
 
 The sketch is in `firmware/safetrix`. Use the VS Code command palette → **Tasks: Run Task** → **Arduino: Compile SAFETRIX ESP32** or **Arduino: Upload SAFETRIX ESP32**. Tasks use the 3 MB **Huge APP** partition because combined Wi-Fi, TLS, and BLE firmware exceeds the normal 1.2 MB app partition. This partition disables OTA updates. Upload prompts for the actual serial port; common examples are `COM4`, `/dev/ttyUSB0`, or `/dev/ttyACM0`.
@@ -56,11 +61,13 @@ arduino-cli core install esp32:esp32
 arduino-cli lib install PubSubClient
 ```
 
-The firmware uses the ESP32 Arduino core BLE library. It advertises as `SAFETRIX-ESP32` with service UUID `4fafc201-1fb5-459e-8fcc-c5c9c331914b`, read/notify distance characteristic `beb5483e-36e1-4688-b7f5-ea07361b26a8`, and separate writable command characteristic `beb5483f-36e1-4688-b7f5-ea07361b26a8`.
+The firmware uses the ESP32 Arduino core BLE library. It advertises as `SAFETRIX-ESP32` with service UUID `4fafc201-1fb5-459e-8fcc-c5c9c331914b`, read/notify distance characteristic `beb5483e-36e1-4688-b7f5-ea07361b26a8`, writable command characteristic `beb5483f-36e1-4688-b7f5-ea07361b26a8`, authenticated Wi-Fi provisioning characteristic `beb54840-36e1-4688-b7f5-ea07361b26a8`, and Wi-Fi status characteristic `beb54841-36e1-4688-b7f5-ea07361b26a8`.
 
 ### Wi-Fi setup
 
-Copy `firmware/safetrix/arduino_secrets.example.h` to the ignored `arduino_secrets.h`, replace the setup AP password with a unique value of at least 12 characters, then compile and upload. The ESP32 starts a `SAFETRIX-XXXX` access point; join it and open `http://192.168.4.1/` to enter home Wi-Fi/hotspot credentials. They are stored on the device and never sent to SAFETRIX cloud services. Once station mode connects, the ESP32 prints its IP and serves local status/command APIs. The remote hosted relay uses authenticated HTTPS over TLS and requires the Upstash/Vercel variables above.
+Copy `firmware/safetrix/arduino_secrets.example.h` to the ignored `arduino_secrets.h`, replace the setup AP password with a unique value of at least 12 characters, then compile and upload. For BLE Wi-Fi setup, open the USB Serial Monitor at 115200 baud and note the temporary pairing passkey printed at boot. In the deployed or local dashboard, open **Wi-Fi Setup**, connect to `SAFETRIX-ESP32`, enter that passkey only if the operating system prompts, then submit the SSID and password. The form clears after sending; the browser does not log or persist the Wi-Fi password. BLE uses bonded, authenticated encryption for this write. The ESP32 stores the network credentials locally in NVS and returns connecting/connected/failed status plus its station IP over BLE. Submit another network at any time to change it.
+
+The password-protected `SAFETRIX-XXXX` access point and `http://192.168.4.1/` configuration page remain available as a local fallback. Credentials entered there are saved on-device and are not sent to SAFETRIX cloud services. Once station mode connects, the ESP32 prints its IP and serves local status/command APIs. The remote hosted relay uses authenticated HTTPS over TLS and requires the Upstash/Vercel variables above.
 
 Optional MQTT uses TLS from the ESP32 and WSS from the browser. Configure the broker host, CA certificate, credentials and topic in the private firmware header; enter the secure WebSocket URL and a least-privilege browser account in the Hardware page. Local direct HTTP can be blocked when the dashboard is served over public HTTPS; use the HTTPS relay or MQTT/WSS in that case. The firmware test checklist is in [firmware/safetrix/README.md](./firmware/safetrix/README.md).
 
