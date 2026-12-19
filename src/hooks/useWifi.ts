@@ -30,7 +30,7 @@ function parseWifiReading(value: unknown): SensorReading | null {
 }
 
 export function useLocalWifi() {
-  const [baseUrl, setBaseUrlState] = useState("");
+  const [baseUrl, setBaseUrlState] = useState("http://192.168.4.1");
   const [connected, setConnected] = useState(false);
   const [deviceIp, setDeviceIp] = useState("");
   const [reading, setReading] = useState<SensorReading | null>(null);
@@ -38,10 +38,35 @@ export function useLocalWifi() {
   const [enabled, setEnabled] = useState(false);
 
   const poll = useCallback(async (url: string, signal?: AbortSignal) => {
-    const response = await fetch(`${url}/api/network`, {
+    const localRequest = {
       cache: "no-store",
       signal,
-    });
+      mode: "cors",
+      targetAddressSpace: "local",
+    } as RequestInit & { targetAddressSpace?: "local" };
+    const distanceResponse = await fetch(`${url}/distance`, localRequest);
+    if (distanceResponse.ok) {
+      const result = await distanceResponse.json() as {
+        distance?: unknown;
+        status?: unknown;
+      };
+      if (typeof result.distance !== "number" || !Number.isFinite(result.distance)) {
+        throw new Error("The ESP32 returned an invalid /distance response.");
+      }
+      const parsed = parseSensorLine(JSON.stringify({
+        sensor: "available",
+        distance_cm: result.distance,
+      }));
+      if (!parsed) throw new Error("The ESP32 returned an invalid sensor response.");
+      setReading({ ...parsed, transport: "wifi" });
+      setConnected(true);
+      return;
+    }
+    if (distanceResponse.status !== 404) {
+      throw new Error(`ESP32 distance endpoint returned HTTP ${distanceResponse.status}.`);
+    }
+
+    const response = await fetch(`${url}/api/network`, localRequest);
     const result = (await response.json()) as {
       reading?: unknown;
       error?: string;
@@ -89,13 +114,18 @@ export function useLocalWifi() {
       } catch (pollError) {
         if (controller.signal.aborted) return;
         setConnected(false);
-        setError(pollError instanceof Error ? pollError.message : "Could not read the local Wi-Fi device.");
+        const message = pollError instanceof Error ? pollError.message : "Could not read the local Wi-Fi device.";
+        setError(
+          window.location.protocol === "https:" && message.toLowerCase().includes("failed to fetch")
+            ? "Chrome blocked the local network request. Connect to SAFETRIX Wi-Fi, allow its local-network access prompt, and confirm the ESP32 CORS response."
+            : message,
+        );
       } finally {
         polling = false;
       }
     };
     void run();
-    const interval = window.setInterval(() => void run(), 1500);
+    const interval = window.setInterval(() => void run(), 500);
     return () => {
       controller.abort();
       window.clearInterval(interval);

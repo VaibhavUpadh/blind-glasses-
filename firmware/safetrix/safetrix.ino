@@ -593,6 +593,22 @@ void handleWifiNetworkStatus() {
   localWifiServer.send(200, "application/json", payload);
 }
 
+void handleLocalDistance() {
+  char payload[160];
+  if (!sensorAvailable) {
+    snprintf(payload, sizeof(payload), "{\"distance\":null,\"status\":\"Sensor unavailable\"}");
+  } else {
+    snprintf(
+        payload,
+        sizeof(payload),
+        "{\"distance\":%.1f,\"status\":\"%s\"}",
+        distanceCm,
+        distanceCm <= kWarningDistanceCm ? "Obstacle detected" : "No obstacle");
+  }
+  addLocalCorsHeaders();
+  localWifiServer.send(200, "application/json", payload);
+}
+
 void handleLocalCommand() {
   const String body = localWifiServer.arg("plain");
   if (body.length() >= sizeof(commandBuffer)) {
@@ -619,6 +635,8 @@ void handleLocalCommand() {
 
 void startLocalWifiServer() {
   localWifiServer.on("/", HTTP_GET, handleConfigurationPage);
+  localWifiServer.on("/distance", HTTP_GET, handleLocalDistance);
+  localWifiServer.on("/distance", HTTP_OPTIONS, handleLocalOptions);
   localWifiServer.on("/api/status", HTTP_GET, handleLocalStatus);
   localWifiServer.on("/api/status", HTTP_OPTIONS, handleLocalOptions);
   localWifiServer.on("/api/network", HTTP_GET, handleWifiNetworkStatus);
