@@ -19,6 +19,7 @@ import {
   Square,
   Usb,
   Volume2,
+  VolumeX,
   Wifi,
   X,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import type { Position } from "@/hooks/useGeolocation";
 import type { MqttSettings } from "@/hooks/useMqttWifi";
@@ -38,6 +40,15 @@ import type { SensorReading } from "@/types/hardware";
 import type { TransportId } from "@/lib/hardware/connection-manager";
 import type { Preferences } from "@/types/preferences";
 import { DEFAULT_PREFERENCES } from "@/types/preferences";
+import {
+  fetchVisionFrame,
+  fetchVisionSnapshot,
+  fetchVisionState,
+  startVision,
+  stopVision,
+  type VisionDetection,
+  type VisionState,
+} from "@/lib/local-vision";
 
 export interface DistancePoint {
   receivedAt: number;
@@ -121,7 +132,7 @@ export interface FeaturePagesProps {
   onInstructionChange: (instruction: string) => void;
 }
 
-function InfoMessage({ children, error = false }: { children: string; error?: boolean }) {
+function InfoMessage({ children, error = false }: { children: ReactNode; error?: boolean }) {
   return <div className={error ? "feature-message error" : "feature-message"} role={error ? "alert" : "status"}>{children}</div>;
 }
 
@@ -550,61 +561,140 @@ function NavigationPage(props: FeaturePagesProps) {
   );
 }
 
-function VisionPage({ capturedImage, onCaptureImage }: FeaturePagesProps) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const [cameraOn, setCameraOn] = useState(false);
+function VisionPage(props: FeaturePagesProps) {
+  const { capturedImage, onCaptureImage, reading, activeTransport, preferences } = props;
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [visionState, setVisionState] = useState<VisionState | null>(null);
+  const [frameUrl, setFrameUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [question, setQuestion] = useState("Describe the visible scene and any readable signs.");
   const [answer, setAnswer] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [serviceError, setServiceError] = useState<string | null>(null);
+  const [lastSuccessfulReading, setLastSuccessfulReading] = useState(reading?.sensor === "available" ? reading : null);
+  const [clockNow, setClockNow] = useState(0);
+  const isFreshReading = reading !== null && clockNow > 0 && clockNow - reading.receivedAt < 5000;
+  const sensorConnected = activeTransport !== null && isFreshReading;
+  const currentDistance = isFreshReading && reading?.sensor === "available" ? reading.distanceCm : null;
 
-  const stopCamera = useCallback(() => {
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    setCameraOn(false);
+  useEffect(() => {
+    if (reading?.sensor !== "available" || reading.distanceCm === null) return;
+    const timer = window.setTimeout(() => setLastSuccessfulReading(reading), 0);
+    return () => window.clearTimeout(timer);
+  }, [reading]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
-    if (videoRef.current && streamRef.current) videoRef.current.srcObject = streamRef.current;
-  }, [cameraOn]);
+    if (!connected) return;
+    let active = true;
+    let stateRequest: AbortController | null = null;
+    let frameRequest: AbortController | null = null;
+    let stateInFlight = false;
+    let frameInFlight = false;
 
-  useEffect(() => () => streamRef.current?.getTracks().forEach((track) => track.stop()), []);
+    const pollState = async () => {
+      if (stateInFlight) return;
+      stateInFlight = true;
+      stateRequest = new AbortController();
+      try {
+        const nextState = await fetchVisionState(stateRequest.signal);
+        if (active) {
+          setVisionState(nextState);
+          if (!nextState.camera_connected) setFrameUrl("");
+          setServiceError(null);
+        }
+      } catch (stateError) {
+        if (active && !(stateError instanceof DOMException && stateError.name === "AbortError")) {
+          setServiceError(stateError instanceof Error ? stateError.message : "Could not reach the local vision service.");
+        }
+      } finally {
+        stateInFlight = false;
+      }
+    };
 
-  const startCamera = async () => {
-    setError(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setError("Camera access is not available in this browser or page context.");
-      return;
-    }
+    const pollFrame = async () => {
+      if (frameInFlight) return;
+      frameInFlight = true;
+      frameRequest = new AbortController();
+      try {
+        const blob = await fetchVisionFrame(frameRequest.signal);
+        if (!active) return;
+        const nextUrl = URL.createObjectURL(blob);
+        setFrameUrl((previousUrl) => {
+          if (previousUrl) URL.revokeObjectURL(previousUrl);
+          return nextUrl;
+        });
+      } catch (frameError) {
+        if (active && !(frameError instanceof DOMException && frameError.name === "AbortError")) {
+          const message = frameError instanceof Error ? frameError.message : "Camera frame is not ready.";
+          if (!message.includes("starting")) setServiceError(message);
+        }
+      } finally {
+        frameInFlight = false;
+      }
+    };
+
+    void pollState();
+    void pollFrame();
+    const stateTimer = window.setInterval(() => void pollState(), 700);
+    const frameTimer = window.setInterval(() => void pollFrame(), 400);
+    return () => {
+      active = false;
+      window.clearInterval(stateTimer);
+      window.clearInterval(frameTimer);
+      stateRequest?.abort();
+      frameRequest?.abort();
+    };
+  }, [connected]);
+
+  useEffect(() => () => {
+    if (frameUrl) URL.revokeObjectURL(frameUrl);
+  }, [frameUrl]);
+
+  const connectVision = async () => {
+    setConnecting(true);
+    setServiceError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-      streamRef.current = stream;
-      setCameraOn(true);
-    } catch (cameraError) {
-      setError(cameraError instanceof Error ? cameraError.message : "Camera permission was denied.");
+      await startVision();
+      const currentState = await fetchVisionState();
+      setVisionState(currentState);
+      setConnected(true);
+    } catch (visionError) {
+      setServiceError(visionError instanceof Error
+        ? `${visionError.message} Start the backend with .\\vision_backend\\start.ps1, then allow this site to access your local network.`
+        : "Could not reach the local vision service.");
+    } finally {
+      setConnecting(false);
     }
   };
 
-  const captureFrame = () => {
-    const video = videoRef.current;
-    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
-      setError("Camera is not ready to capture a frame.");
-      return;
-    }
-    const canvas = document.createElement("canvas");
-    const scale = Math.min(1, 1280 / video.videoWidth);
-    canvas.width = Math.round(video.videoWidth * scale);
-    canvas.height = Math.round(video.videoHeight * scale);
-    const context = canvas.getContext("2d");
-    if (!context) {
-      setError("Could not prepare the captured image.");
-      return;
-    }
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    onCaptureImage(canvas.toDataURL("image/jpeg", 0.78));
-    setAnswer("");
+  const disconnectVision = async () => {
+    setConnected(false);
+    setVisionState(null);
+    setFrameUrl("");
+    setServiceError(null);
     setError(null);
+    try {
+      await stopVision();
+    } catch (stopError) {
+      setServiceError(stopError instanceof Error ? stopError.message : "Could not stop the local vision camera.");
+    }
+  };
+
+  const captureFrame = async () => {
+    setError(null);
+    try {
+      const snapshot = await fetchVisionSnapshot();
+      onCaptureImage(snapshot.image_data_url);
+      setAnswer("");
+    } catch (captureError) {
+      setError(captureError instanceof Error ? captureError.message : "Could not capture a current camera frame.");
+    }
   };
 
   const describeImage = async () => {
@@ -615,10 +705,22 @@ function VisionPage({ capturedImage, onCaptureImage }: FeaturePagesProps) {
     setBusy(true);
     setError(null);
     try {
+      const snapshot = await fetchVisionSnapshot();
+      onCaptureImage(snapshot.image_data_url);
+      const detections = snapshot.detections
+        .map((detection) => `${detection.class_name} (${detection.image_position}, ${Math.round(detection.confidence * 100)}% confidence)`)
+        .join("; ");
+      const sensorContext = currentDistance !== null
+        ? `Separate forward ultrasonic reading: ${currentDistance.toFixed(1)} cm; it is not associated with a camera object.`
+        : "Forward ultrasonic reading: currently unavailable.";
       const response = await fetch("/api/assistant", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: question, imageDataUrl: capturedImage }),
+        body: JSON.stringify({
+          message: question,
+          context: `Current YOLO detections: ${detections || "no supported objects detected"}. ${sensorContext}`,
+          imageDataUrl: snapshot.image_data_url,
+        }),
       });
       const result = (await response.json()) as { answer?: string; error?: string };
       if (!response.ok) throw new Error(result.error ?? "Image analysis failed.");
@@ -633,32 +735,69 @@ function VisionPage({ capturedImage, onCaptureImage }: FeaturePagesProps) {
   return (
     <section className="feature-page">
       <div className="feature-intro">
-        <p className="eyebrow">CAMERA · EXPLICIT CAPTURE</p>
+        <p className="eyebrow">LOCAL AI · LIVE DETECTION</p>
         <h2>AI Vision</h2>
-        <p>Camera frames stay in your browser until you explicitly capture and request analysis. AI can miss hazards and must not be used for immediate obstacle detection.</p>
+        <p>Your laptop runs local YOLO object detection. The ESP32 forward measurement stays separate and is never assigned to a camera object.</p>
       </div>
       <div className="feature-card-grid two">
         <article className="feature-card camera-card">
-          <div className="feature-card-title"><Camera size={20} /><div><h3>Camera preview</h3><span>{cameraOn ? "Camera is active" : "Camera is off"}</span></div></div>
-          <div className="camera-preview">
-            {cameraOn ? <video ref={videoRef} autoPlay muted playsInline aria-label="Live camera preview" /> : <div className="camera-placeholder"><ImagePlus size={32} /><span>Start the camera when ready</span></div>}
+          <div className="feature-card-title"><Camera size={20} /><div><h3>Live object detection</h3><span>{visionState?.camera_connected ? `${visionState.model} · ${visionState.device} · ${visionState.inference_fps} FPS` : connected ? "Waiting for camera and model" : "Local service disconnected"}</span></div></div>
+          <div className="camera-preview vision-preview">
+            {frameUrl
+              ? <Image src={frameUrl} width={640} height={480} unoptimized alt="Live webcam feed with YOLO object labels and bounding boxes" />
+              : <div className="camera-placeholder"><ImagePlus size={32} /><span>{connected ? visionState?.error ?? "Starting camera and downloading model if needed…" : "Connect the local AI service to start the webcam"}</span></div>}
           </div>
           <div className="button-row">
-            <button className="feature-button primary" onClick={cameraOn ? stopCamera : () => void startCamera()}>{cameraOn ? <><Square size={15} /> Stop camera</> : <><Camera size={15} /> Start camera</>}</button>
-            <button className="feature-button secondary" onClick={captureFrame} disabled={!cameraOn}>Capture frame</button>
+            <button className="feature-button primary" onClick={connected ? () => void disconnectVision() : () => void connectVision()} disabled={connecting}>
+              {connected ? <><Square size={15} /> Disconnect local AI</> : <><Camera size={15} /> {connecting ? "Connecting…" : "Connect local AI"}</>}
+            </button>
+            <button className="feature-button secondary" onClick={() => void captureFrame()} disabled={!visionState?.camera_connected}>Capture frame</button>
           </div>
+          {serviceError && <InfoMessage error>{serviceError}</InfoMessage>}
+          {error && <InfoMessage error>{error}</InfoMessage>}
+          {visionState?.error && <InfoMessage error>{visionState.error}</InfoMessage>}
+          {!connected && <InfoMessage>Start the Python service with <code>.\vision_backend\start.ps1</code>. The first run downloads the official YOLO11n model weights.</InfoMessage>}
+          {visionState?.model_ready && (
+            <div className="detection-list" aria-live="polite">
+              <div className="detection-list-heading"><strong>Objects in current frame</strong><span>{visionState.detections.length} detected</span></div>
+              {visionState.detections.length
+                ? visionState.detections.slice(0, 12).map((detection) => <DetectionRow detection={detection} key={`${detection.track_id ?? detection.class_id}-${detection.bbox.join("-")}`} />)
+                : <p className="feature-note">No supported objects detected in this frame. This does not mean the path is clear.</p>}
+              {visionState.detections.length > 12 && <p className="feature-note">Showing 12 of {visionState.detections.length} detections.</p>}
+            </div>
+          )}
         </article>
         <article className="feature-card">
-          <div className="feature-card-title"><ImagePlus size={20} /><div><h3>Ask about a captured frame</h3><span>The image is sent only after you press Analyze</span></div></div>
+          <div className="feature-card-title"><Radio size={20} /><div><h3>Forward ultrasonic sensor</h3><span>Independent of camera object detections</span></div></div>
+          <div className="vision-sensor-card">
+            <div><span className="eyebrow">LIVE DISTANCE</span><strong>{currentDistance !== null ? `${currentDistance.toFixed(1)} cm` : "--"}</strong></div>
+            <span className={`state-indicator ${sensorConnected && reading?.sensor === "available" ? "active" : ""}`} />
+            <span>{!activeTransport ? "Disconnected" : !isFreshReading ? "No recent reading" : reading?.sensor === "no_echo" ? "Connected · no echo" : reading?.sensor === "available" ? "Connected · live" : "Waiting for sensor"}</span>
+          </div>
+          <p className="feature-note">{lastSuccessfulReading ? `Last successful sensor update: ${new Date(lastSuccessfulReading.receivedAt).toLocaleTimeString()}` : "No successful sensor reading received yet."}</p>
+          {currentDistance !== null && currentDistance <= preferences.warningCm
+            ? <InfoMessage error>Obstacle warning: the forward ultrasonic sensor reports {currentDistance.toFixed(1)} cm. Use the ESP32 alert and established mobility aids; this reading is not linked to any camera object.</InfoMessage>
+            : <InfoMessage>The range value is one forward measurement. It does not identify an object or establish whether a route is safe.</InfoMessage>}
+          <div className="feature-card-title vision-question-title"><ImagePlus size={20} /><div><h3>Ask about a captured frame</h3><span>Image analysis uses the configured AI provider</span></div></div>
           <label className="field-label" htmlFor="vision-question">Question about the image</label>
           <textarea id="vision-question" value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={1000} rows={3} />
           {capturedImage ? <div className="captured-image"><Image src={capturedImage} width={640} height={480} unoptimized alt="Most recently captured camera frame" /><button className="icon-button" onClick={() => onCaptureImage(null)} aria-label="Discard captured image"><X size={16} /></button></div> : <InfoMessage>No image captured.</InfoMessage>}
-          <button className="feature-button primary" onClick={() => void describeImage()} disabled={!capturedImage || busy}>{busy ? "Analyzing…" : "Analyze captured image"}</button>
-          {error && <InfoMessage error>{error}</InfoMessage>}
+          <button className="feature-button primary" onClick={() => void describeImage()} disabled={!capturedImage || busy || !connected}>{busy ? "Analyzing…" : "Analyze captured image"}</button>
           {answer && <div className="assistant-answer" aria-live="polite">{answer}</div>}
         </article>
       </div>
     </section>
+  );
+}
+
+function DetectionRow({ detection }: { detection: VisionDetection }) {
+  return (
+    <div className="detection-row">
+      <span className="detection-marker" />
+      <strong>{detection.class_name}</strong>
+      <span>{detection.image_position}</span>
+      <span>{Math.round(detection.confidence * 100)}%</span>
+    </div>
   );
 }
 
@@ -699,6 +838,80 @@ function questionAfterWakePhrase(transcript: string): string | null {
   return match ? transcript.slice(match.index + match[0].length).replace(/^[\s,.:;!?-]+/, "").trim() : null;
 }
 
+function currentSensorContext(reading: SensorReading | null, now: number): { text: string; distanceCm: number | null } {
+  if (!reading) return { text: "The forward ultrasonic sensor has no current reading.", distanceCm: null };
+  if (!Number.isFinite(reading.receivedAt) || (now > 0 && now - reading.receivedAt > 5000)) {
+    return { text: "The last ultrasonic reading is stale; no current distance is available.", distanceCm: null };
+  }
+  if (reading.sensor === "available" && reading.distanceCm !== null && Number.isFinite(reading.distanceCm)) {
+    return { text: `The separate forward ultrasonic sensor reports ${reading.distanceCm.toFixed(1)} cm.`, distanceCm: reading.distanceCm };
+  }
+  if (reading.sensor === "no_echo") {
+    return { text: "The forward ultrasonic sensor currently has no valid echo, so its distance is unavailable.", distanceCm: null };
+  }
+  return { text: "The forward ultrasonic sensor has no current valid reading.", distanceCm: null };
+}
+
+function isSensorQuestion(message: string): boolean {
+  return /\b(distance|ultrasonic|sensor reading|how far|range)\b/i.test(message);
+}
+
+function isSceneQuestion(message: string): boolean {
+  return /\b(front|ahead|obstacle|hazard|object|objects|see|seeing|person|people|someone|surroundings|around me|scene|camera|visible|nearby|in view|bottle|chair|table|car|door|bicycle|bus|truck|dog|cat|laptop|phone|cup|backpack)\b/i.test(message);
+}
+
+function canSummarizeSceneLocally(message: string): boolean {
+  return isSceneQuestion(message) && !/\b(color|colour|sign|text|read|written|logo|brand|what kind|which .*|describe the .*picture)\b/i.test(message);
+}
+
+function summarizeScene(
+  detections: VisionDetection[],
+  message: string,
+  sensor: { text: string; distanceCm: number | null },
+): { answer: string; signature: string } {
+  const peopleQuestion = /\b(person|people|someone)\b/i.test(message);
+  const doorQuestion = /\bdoors?\b/i.test(message);
+  let description: string;
+  if (doorQuestion) {
+    description = "The current YOLO COCO model does not include doors as a supported class, so I cannot confirm whether a door is present.";
+  } else if (peopleQuestion) {
+    const people = detections.filter((detection) => detection.class_name.toLowerCase() === "person");
+    if (people.length) {
+      const positions = [...new Set(people.map((person) => person.image_position))].join(" and ");
+      description = `The camera currently detects ${people.length === 1 ? "a person" : `${people.length} people`} at the ${positions} of the image. The camera does not measure their physical distance.`;
+    } else {
+      description = "The model does not detect a person in the current frame. It can miss people, so this is not proof that no one is present.";
+    }
+  } else if (detections.length === 0) {
+    description = "The model did not detect supported objects in the current frame. It can miss objects, so this does not mean the path is clear.";
+  } else {
+    const groups = new Map<string, { count: number; positions: Set<string> }>();
+    for (const detection of detections) {
+      const group = groups.get(detection.class_name) ?? { count: 0, positions: new Set<string>() };
+      group.count += 1;
+      group.positions.add(detection.image_position);
+      groups.set(detection.class_name, group);
+    }
+    const visible = [...groups.entries()].map(([name, group]) => {
+      const plural = name === "person" ? "people" : `${name}${name.endsWith("s") ? "" : "s"}`;
+      const singular = name === "scissors" ? "pair of scissors" : name;
+      const label = group.count === 1 ? `one ${singular}` : `${group.count} ${plural}`;
+      return `${label} (${[...group.positions].join(", ")})`;
+    });
+    description = `The camera currently detects ${visible.join("; ")}. These are image positions, not object distances.`;
+  }
+
+  const sensorText = sensor.distanceCm === null
+    ? sensor.text
+    : `${sensor.text} It is not matched to a particular camera object.`;
+  const signature = JSON.stringify({
+    detections: detections
+      .map(({ class_name, image_position }) => `${class_name}:${image_position}`)
+      .sort(),
+  });
+  return { answer: `${description} ${sensorText}`, signature };
+}
+
 declare global {
   interface Window {
     SpeechRecognition?: SpeechRecognitionConstructor;
@@ -708,28 +921,106 @@ declare global {
 
 function AssistantPage(props: FeaturePagesProps) {
   const { capturedImage, lastInstruction, position, reading, speak } = props;
+  const [clockNow, setClockNow] = useState(0);
+  const displaySensorContext = currentSensorContext(reading, clockNow);
   const [question, setQuestion] = useState("");
   const [includeImage, setIncludeImage] = useState(false);
   const [messages, setMessages] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
   const [busy, setBusy] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
   const [voiceMode, setVoiceMode] = useState<"off" | "wake" | "tap">("off");
   const [wakePrompt, setWakePrompt] = useState("Listening for “Hey SAFETRIX”.");
   const [model, setModel] = useState<AssistantModel>(DEEPSEEK_MODEL);
   const [error, setError] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const stopSpeechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const wakeEnabledRef = useRef(false);
   const awaitingQuestionRef = useRef(false);
   const spokenQuestionRef = useRef("");
   const busyRef = useRef(false);
   const responseTimerRef = useRef<number | null>(null);
   const restartTimerRef = useRef<number | null>(null);
+  const stopSpeechTimerRef = useRef<number | null>(null);
+  const lastSpokenSceneRef = useRef<string | null>(null);
   const submitRef = useRef<(message: string) => void>(() => {});
   const startWakeRef = useRef<() => void>(() => {});
+  const startStopSpeechRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const stopSpeechCommandListening = useCallback(() => {
+    if (stopSpeechTimerRef.current !== null) window.clearTimeout(stopSpeechTimerRef.current);
+    stopSpeechTimerRef.current = null;
+    const recognition = stopSpeechRecognitionRef.current;
+    stopSpeechRecognitionRef.current = null;
+    recognition?.stop();
+  }, []);
+
+  const startStopSpeechListening = useCallback(() => {
+    if (!wakeEnabledRef.current || stopSpeechRecognitionRef.current || !("speechSynthesis" in window)) return;
+    const speech = window.speechSynthesis;
+    if (!speech.speaking && !speech.pending) return;
+    const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+    if (!Recognition) {
+      setWakePrompt("Voice stop command unavailable; use the Stop speaking button.");
+      return;
+    }
+
+    const recognition = new Recognition();
+    recognition.lang = props.preferences.language;
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const transcript = Array.from(event.results)
+        .map((result) => result[0]?.transcript ?? "")
+        .join(" ")
+        .trim();
+      if (!/\b(stop speaking|stop talking|be quiet|silence)\b/i.test(transcript)) return;
+      speech.cancel();
+      stopSpeechCommandListening();
+      setSpeaking(false);
+      setWakePrompt("Speech stopped. Say “Hey SAFETRIX” to ask another question.");
+    };
+    recognition.onerror = (event) => {
+      if (event.error !== "no-speech" && event.error !== "aborted") {
+        setWakePrompt("Voice stop command unavailable; use the Stop speaking button.");
+      }
+    };
+    recognition.onend = () => {
+      if (stopSpeechRecognitionRef.current !== recognition) return;
+      stopSpeechRecognitionRef.current = null;
+      if (wakeEnabledRef.current && (speech.speaking || speech.pending)) {
+        stopSpeechTimerRef.current = window.setTimeout(() => startStopSpeechRef.current(), 300);
+      }
+    };
+    stopSpeechRecognitionRef.current = recognition;
+    try {
+      recognition.start();
+    } catch {
+      stopSpeechRecognitionRef.current = null;
+      setWakePrompt("Voice stop command unavailable; use the Stop speaking button.");
+    }
+  }, [props.preferences.language, setSpeaking, setWakePrompt, stopSpeechCommandListening]);
+
+  useEffect(() => {
+    startStopSpeechRef.current = startStopSpeechListening;
+  }, [startStopSpeechListening]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setSpeaking("speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending));
+    }, 150);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const askMessage = useCallback(async (rawMessage: string) => {
     const message = rawMessage.trim();
     if (!message || busyRef.current) return;
     busyRef.current = true;
+    stopSpeechCommandListening();
     awaitingQuestionRef.current = false;
     spokenQuestionRef.current = "";
     if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
@@ -740,31 +1031,69 @@ function AssistantPage(props: FeaturePagesProps) {
     setQuestion("");
     setBusy(true);
     setError(null);
-    const sensorContext = reading?.sensor === "available" && reading.distanceCm !== null
-      ? `Ultrasonic sensor reading: ${reading.distanceCm.toFixed(1)} cm`
-      : `Ultrasonic sensor reading: unavailable${reading?.sensor === "no_echo" ? " (NO_ECHO)" : ""}`;
+    const sensorContext = currentSensorContext(reading, Date.now());
     const locationContext = position
       ? `GPS coordinates: ${position.latitude.toFixed(5)}, ${position.longitude.toFixed(5)} (accuracy ${Math.round(position.accuracy)} m)`
       : "GPS location: unavailable";
-    const context = `${sensorContext}. ${locationContext}. Last navigation instruction: ${lastInstruction || "unavailable"}.`;
     try {
-      const response = await fetch("/api/assistant", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message,
-          context,
-          model: includeImage && capturedImage ? GEMINI_MODEL : model,
-          imageDataUrl: includeImage ? capturedImage : undefined,
-        }),
-      });
-      const result = (await response.json()) as { answer?: string; error?: string };
-      if (!response.ok) throw new Error(result.error ?? "The assistant could not answer.");
-      const answer = result.answer ?? "";
+      let answer: string;
+      let answerToSpeak: string;
+      let sceneSignature: string | null = null;
+
+      if (isSensorQuestion(message) && !isSceneQuestion(message)) {
+        answer = sensorContext.distanceCm === null
+          ? sensorContext.text
+          : `${sensorContext.text} This is one forward measurement and does not identify a particular object or establish whether a route is safe.`;
+        answerToSpeak = answer;
+      } else if (canSummarizeSceneLocally(message)) {
+        const currentState = await fetchVisionState();
+        if (!currentState.model_ready || !currentState.camera_connected) {
+          throw new Error(currentState.error ?? `Local camera is not ready (status: ${currentState.status}).`);
+        }
+        const summary = summarizeScene(currentState.detections, message, sensorContext);
+        answer = summary.answer;
+        sceneSignature = summary.signature;
+        answerToSpeak = props.preferences.voiceEnabled && lastSpokenSceneRef.current === sceneSignature
+          ? `The camera detections are unchanged since my last spoken report. ${sensorContext.distanceCm === null ? sensorContext.text : `${sensorContext.text} It is not matched to a particular camera object.`}`
+          : answer;
+      } else {
+        let imageDataUrl = includeImage && capturedImage ? capturedImage : undefined;
+        let detectionContext = "";
+        if (isSceneQuestion(message)) {
+          const snapshot = await fetchVisionSnapshot();
+          imageDataUrl = snapshot.image_data_url;
+          detectionContext = ` Current YOLO detections: ${snapshot.detections
+            .map((detection) => `${detection.class_name} at image position ${detection.image_position} (${Math.round(detection.confidence * 100)}% confidence)`)
+            .join("; ") || "no supported objects detected"}. These image positions are not physical distances.`;
+        }
+        const context = `${sensorContext.text}. ${locationContext}. Last navigation instruction: ${lastInstruction || "unavailable"}.${detectionContext}`;
+        const response = await fetch("/api/assistant", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message,
+            context,
+            model: imageDataUrl ? GEMINI_MODEL : model,
+            imageDataUrl,
+          }),
+        });
+        const result = (await response.json()) as { answer?: string; error?: string };
+        if (!response.ok) throw new Error(result.error ?? "The assistant could not answer.");
+        answer = result.answer ?? "";
+        answerToSpeak = answer;
+      }
+
       setMessages((current) => [...current, { role: "assistant", text: answer }]);
-      speak(answer);
+      speak(answerToSpeak);
+      if (sceneSignature && props.preferences.voiceEnabled) lastSpokenSceneRef.current = sceneSignature;
+      if (wakeEnabledRef.current && props.preferences.voiceEnabled) {
+        stopSpeechTimerRef.current = window.setTimeout(() => startStopSpeechRef.current(), 250);
+      }
     } catch (assistantError) {
-      setError(assistantError instanceof Error ? assistantError.message : "The assistant could not answer.");
+      const errorMessage = assistantError instanceof Error ? assistantError.message : "The assistant could not answer.";
+      setError(isSceneQuestion(message)
+        ? `${errorMessage} Start the local AI backend and connect it from the AI Vision page to answer camera questions.`
+        : errorMessage);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -776,12 +1105,13 @@ function AssistantPage(props: FeaturePagesProps) {
             restartTimerRef.current = window.setTimeout(resumeWakeAfterSpeech, 300);
             return;
           }
+          stopSpeechCommandListening();
           restartTimerRef.current = window.setTimeout(() => startWakeRef.current(), 400);
         };
         restartTimerRef.current = window.setTimeout(resumeWakeAfterSpeech, 300);
       }
     }
-  }, [capturedImage, includeImage, lastInstruction, model, position, reading, speak]);
+  }, [capturedImage, includeImage, lastInstruction, model, position, props.preferences.voiceEnabled, reading, speak, stopSpeechCommandListening]);
 
   useEffect(() => {
     submitRef.current = (message) => { void askMessage(message); };
@@ -853,7 +1183,7 @@ function AssistantPage(props: FeaturePagesProps) {
       setVoiceMode("off");
       setError(recognitionError instanceof Error ? recognitionError.message : "Could not start wake-word listening.");
     }
-  }, [props.preferences.language]);
+  }, [props.preferences.language, setError, setQuestion, setVoiceMode, setWakePrompt]);
 
   useEffect(() => {
     startWakeRef.current = startWakeListening;
@@ -861,6 +1191,7 @@ function AssistantPage(props: FeaturePagesProps) {
 
   const stopVoiceRecognition = () => {
     wakeEnabledRef.current = false;
+    stopSpeechCommandListening();
     awaitingQuestionRef.current = false;
     spokenQuestionRef.current = "";
     if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
@@ -887,17 +1218,19 @@ function AssistantPage(props: FeaturePagesProps) {
       const recognition = recognitionRef.current;
       recognitionRef.current = null;
       recognition?.stop();
+      stopSpeechCommandListening();
       setVoiceMode("off");
     };
     document.addEventListener("visibilitychange", pauseWhenHidden);
     return () => document.removeEventListener("visibilitychange", pauseWhenHidden);
-  }, []);
+  }, [stopSpeechCommandListening]);
 
   const toggleWakeListening = () => {
     if (wakeEnabledRef.current) {
       stopVoiceRecognition();
       return;
     }
+    stopSpeechCommandListening();
     setError(null);
     wakeEnabledRef.current = true;
     awaitingQuestionRef.current = false;
@@ -924,6 +1257,7 @@ function AssistantPage(props: FeaturePagesProps) {
     }
     setError(null);
     wakeEnabledRef.current = false;
+    stopSpeechCommandListening();
     awaitingQuestionRef.current = false;
     if (responseTimerRef.current !== null) window.clearTimeout(responseTimerRef.current);
     if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
@@ -939,7 +1273,12 @@ function AssistantPage(props: FeaturePagesProps) {
     recognition.interimResults = false;
     recognition.onresult = (event) => {
       const transcript = event.results[event.resultIndex]?.[0]?.transcript;
-      if (transcript) setQuestion(transcript.trim());
+      if (transcript?.trim()) {
+        const recognizedQuestion = transcript.trim();
+        setQuestion(recognizedQuestion);
+        recognition.stop();
+        submitRef.current(recognizedQuestion);
+      }
     };
     recognition.onerror = (event) => {
       if (event.error !== "no-speech" && event.error !== "aborted") {
@@ -968,7 +1307,9 @@ function AssistantPage(props: FeaturePagesProps) {
     if (restartTimerRef.current !== null) window.clearTimeout(restartTimerRef.current);
     recognitionRef.current?.stop();
     recognitionRef.current = null;
-  }, []);
+    stopSpeechCommandListening();
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+  }, [stopSpeechCommandListening]);
 
   const ask = (event: FormEvent) => {
     event.preventDefault();
@@ -980,15 +1321,16 @@ function AssistantPage(props: FeaturePagesProps) {
       <div className="feature-intro">
         <p className="eyebrow">VOICE · AI CHAT</p>
         <h2>Assistant</h2>
-        <p>Say “Hey SAFETRIX” followed by a question, or use tap-to-talk. Replies are spoken using your selected browser audio output.</p>
+        <p>Ask hands-free with “Hey SAFETRIX” or tap the microphone. Common scene and sensor questions use current local readings; detailed visual questions use the configured AI provider.</p>
       </div>
       <article className="feature-card assistant-card">
         <div className="assistant-context">
-          <span><Radio size={15} />{props.reading?.sensor === "available" ? `${props.reading.distanceCm?.toFixed(1)} cm sensor reading` : "Sensor unavailable"}</span>
+          <span><Radio size={15} />{displaySensorContext.distanceCm !== null ? `${displaySensorContext.distanceCm.toFixed(1)} cm forward sensor` : "Forward sensor unavailable"}</span>
           <span><MapPin size={15} />{props.position ? "GPS shared" : "GPS not shared"}</span>
+          <span><Camera size={15} />Local YOLO · connect via AI Vision</span>
         </div>
         <label className="setting-row">
-          <span>Assistant model</span>
+          <span>Cloud model for detailed questions</span>
           <select value={model} onChange={(event) => {
             const selectedModel = event.target.value;
             if (selectedModel === GEMINI_MODEL || selectedModel === DEEPSEEK_MODEL) setModel(selectedModel);
@@ -1001,10 +1343,24 @@ function AssistantPage(props: FeaturePagesProps) {
           <button className={`feature-button ${voiceMode === "wake" ? "primary" : "secondary"}`} type="button" onClick={toggleWakeListening} aria-pressed={voiceMode === "wake"}>
             {voiceMode === "wake" ? <><Square size={15} /> Stop “Hey SAFETRIX”</> : <><Mic size={15} /> Enable “Hey SAFETRIX”</>}
           </button>
-          {voiceMode === "wake" && <span className="voice-status">{busy ? "SAFETRIX is answering…" : wakePrompt}</span>}
+          <button className="feature-button secondary" type="button" onClick={() => props.onPreferencesChange({ voiceEnabled: !props.preferences.voiceEnabled })}>
+            {props.preferences.voiceEnabled ? <><Volume2 size={15} /> Voice output on</> : <><VolumeX size={15} /> Voice output off</>}
+          </button>
+          <button className="feature-button secondary" type="button" onClick={() => {
+            if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+            stopSpeechCommandListening();
+            setSpeaking(false);
+            setWakePrompt("Speech stopped. Say “Hey SAFETRIX” to ask another question.");
+          }} disabled={!speaking}>
+            <VolumeX size={15} /> Stop speaking
+          </button>
         </div>
-        {voiceMode === "tap" && <InfoMessage>Listening for your question. Speak now, then press Ask.</InfoMessage>}
-        <InfoMessage>Wake listening works only while this page is open and active. Browser speech recognition may send audio to the browser provider for transcription; SAFETRIX does not store recordings. Spoken answers require Voice announcements to be enabled in Settings and headphones selected as your audio output. Mesh requests use your account credits and may be billed.</InfoMessage>
+        <div className={`voice-indicator ${voiceMode !== "off" ? "active" : ""}`} role="status">
+          <span className={`state-indicator ${voiceMode !== "off" ? "active" : ""}`} />
+          {busy ? "Thinking…" : speaking ? "Speaking…" : voiceMode === "wake" ? wakePrompt : voiceMode === "tap" ? "Listening for your question…" : "Microphone off"}
+        </div>
+        {voiceMode === "tap" && <InfoMessage>Speak your question; SAFETRIX will submit it automatically when recognition finishes.</InfoMessage>}
+        <InfoMessage>Microphone access starts only after you enable listening and grant permission. While hands-free mode is active, say “stop speaking” to interrupt audio; the Stop speaking button is also available. Browser speech recognition may send audio to its provider for transcription. Camera questions use YOLO detections locally; detailed AI answers require the server&apos;s MESH_API_KEY and may use account credits.</InfoMessage>
         <div className="chat-log" aria-live="polite">
           {messages.length === 0 ? <div className="chat-empty"><Mic size={24} /><span>Try asking “What is my current obstacle distance?”</span></div> : messages.map((message, index) => <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}><strong>{message.role === "user" ? "You" : "SAFETRIX"}</strong><p>{message.text}</p></div>)}
           {busy && <div className="chat-pending" role="status">Thinking…</div>}
@@ -1015,8 +1371,8 @@ function AssistantPage(props: FeaturePagesProps) {
           <button className={voiceMode === "tap" ? "icon-button listening" : "icon-button"} type="button" onClick={startTapListening} aria-label={voiceMode === "tap" ? "Stop speech input" : "Start tap-to-talk"} aria-pressed={voiceMode === "tap"} disabled={busy}><Mic size={18} /></button>
           <button className="feature-button primary" type="submit" disabled={busy || !question.trim()}>Ask</button>
         </form>
-        {props.capturedImage && <label className="checkbox-row"><input type="checkbox" checked={includeImage} onChange={(event) => setIncludeImage(event.target.checked)} /> Include my last captured image with this question (uses Gemini 2.5 Pro)</label>}
-        {!props.preferences.voiceEnabled && <InfoMessage>Turn on Voice announcements in Settings to hear assistant replies.</InfoMessage>}
+        {props.capturedImage && <label className="checkbox-row"><input type="checkbox" checked={includeImage} onChange={(event) => setIncludeImage(event.target.checked)} /> Include the saved image with non-camera questions (uses Gemini 2.5 Pro)</label>}
+        {!props.preferences.voiceEnabled && <InfoMessage>Voice output is off. Turn it on above to hear answers.</InfoMessage>}
         {error && <InfoMessage error>{error}</InfoMessage>}
       </article>
       <div className="feature-card safety-card"><CircleHelp size={17} /><span>AI may miss hazards and must not be treated as an emergency service or a substitute for established mobility aids.</span></div>

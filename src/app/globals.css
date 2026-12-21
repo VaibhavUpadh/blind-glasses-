@@ -198,8 +198,21 @@ button:focus-visible { outline: 3px solid #78aaff; outline-offset: 3px; }
 .field-label { display: block; margin: 15px 0 7px; color: #adb7c5; font-size: 11px; }
 .camera-preview { height: 260px; display: grid; place-items: center; margin-top: 15px; overflow: hidden; border: 1px solid #29313e; border-radius: 10px; background: #090c11; }
 .camera-preview video { width: 100%; height: 100%; object-fit: cover; }
+.vision-preview img { width: 100%; height: 100%; object-fit: contain; background: #090c11; }
 .camera-placeholder { display: flex; flex-direction: column; align-items: center; gap: 10px; color: #778293; font-size: 11px; }
 .camera-card .button-row .feature-button { margin-top: 0; }
+.detection-list { margin-top: 15px; padding-top: 12px; border-top: 1px solid #252d39; }
+.detection-list-heading { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; color: #e4eaf2; font-size: 11px; }
+.detection-list-heading span { color: #8d98a8; font-variant-numeric: tabular-nums; }
+.detection-row { display: grid; grid-template-columns: 9px minmax(0, 1fr) 62px 38px; align-items: center; gap: 8px; padding: 8px 2px; border-bottom: 1px solid #202733; color: #aab4c1; font-size: 10px; }
+.detection-row strong { overflow: hidden; color: #e1e8f0; font-size: 11px; font-weight: 600; text-overflow: ellipsis; text-transform: capitalize; }
+.detection-row > span:last-child { color: #8fe2dd; text-align: right; font-variant-numeric: tabular-nums; }
+.detection-marker { width: 7px; height: 7px; border-radius: 2px; background: #55d7d1; box-shadow: 0 0 7px rgba(85,215,209,.35); }
+.vision-sensor-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px 10px; margin-top: 15px; padding: 13px; border: 1px solid #29313e; border-radius: 10px; background: #0e131a; color: #aab4c1; font-size: 11px; }
+.vision-sensor-card > div { grid-row: span 2; display: flex; flex-direction: column; gap: 5px; }
+.vision-sensor-card > div strong { color: #edf4fa; font-size: 24px; font-variant-numeric: tabular-nums; }
+.vision-sensor-card .state-indicator { grid-column: 2; grid-row: 1; justify-self: end; }
+.vision-question-title { margin-top: 22px; padding-top: 17px; border-top: 1px solid #252d39; }
 .captured-image { position: relative; margin-top: 12px; overflow: hidden; border: 1px solid #303847; border-radius: 10px; }
 .captured-image img { display: block; width: 100%; max-height: 220px; object-fit: contain; background: #080b10; }
 .captured-image .icon-button { position: absolute; top: 8px; right: 8px; width: 34px; min-width: 34px; min-height: 34px; }
@@ -219,6 +232,8 @@ button:focus-visible { outline: 3px solid #78aaff; outline-offset: 3px; }
 .assistant-form textarea { flex: 1; min-height: 44px; max-height: 120px; }
 .assistant-form .feature-button { min-width: 62px; }
 .voice-status { align-self: center; color: #aab4c1; font-size: 11px; }
+.voice-indicator { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 9px 10px; border: 1px solid #29313e; border-radius: 8px; color: #8d98a8; background: #10141b; font-size: 11px; }
+.voice-indicator.active { color: #b7c8d1; background: rgba(85,215,209,.045); }
 .checkbox-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: #aab4c1; font-size: 11px; }
 .checkbox-row input, .setting-row input[type="checkbox"] { accent-color: #59d8d2; }
 .safety-card { display: flex; align-items: flex-start; gap: 9px; color: #d6b77c; font-size: 11px; line-height: 1.55; }

@@ -9,12 +9,12 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 - **Wi-Fi Setup:** A separate page provisions network credentials to the ESP32 over authenticated BLE and displays connection state and IP address.
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
-- **AI Vision:** User-started camera preview, explicit still-image capture, and on-demand AI description.
-- **Assistant:** Typed, tap-to-talk, and opt-in “Hey SAFETRIX” voice questions; responses receive current sensor/GPS context and an image only when explicitly selected.
+- **AI Vision:** Local Python/PyTorch YOLO11n webcam detection with tracked, labelled bounding boxes; the forward ESP32 range stays separate.
+- **Assistant:** Typed, automatic tap-to-talk, and opt-in “Hey SAFETRIX” voice questions; common object and sensor questions use current local readings, with spoken answers and a stop-speaking control.
 - **Settings:** Locally saved obstacle thresholds, voice controls, language, and optional emergency phone shortcut.
 
-Navigation uses OpenStreetMap search and OpenRouteService walking directions through its current `api.heigit.org` endpoint. The AI assistant uses the Mesh API with Gemini 2.5 Pro or DeepSeek V4 Flash; AI and walking directions require server-side API keys and show setup errors rather than mock results when unconfigured.
-The Assistant supports opt-in “Hey SAFETRIX” listening and tap-to-talk in browsers that provide speech recognition. Listening requires microphone permission and an open, active page; browser speech recognition may send audio to the browser provider for transcription. SAFETRIX does not store microphone recordings. Spoken answers use the browser’s speech output device, so connect/select headphones in the device or browser settings.
+Navigation uses OpenStreetMap search and OpenRouteService walking directions through its current `api.heigit.org` endpoint. Common scene and sensor answers are generated from live local data. Detailed image questions and general cloud AI answers use the Mesh API with Gemini 2.5 Pro or DeepSeek V4 Flash and require `MESH_API_KEY`; walking directions require `ORS_API_KEY`. Missing keys and unavailable services produce explicit errors rather than mock results.
+The Assistant supports opt-in “Hey SAFETRIX” listening and tap-to-talk in browsers that provide speech recognition. Listening requires microphone permission and an open, active page; browser speech recognition may send audio to the browser provider for transcription and may require internet. SAFETRIX does not store microphone recordings. Spoken answers use the browser’s speech output device, so connect/select headphones in the device or browser settings.
 Browser threshold settings affect the web dashboard and voice alerts only; the ESP32 firmware's local buzzer thresholds are configured in the sketch.
 
 ## Run locally
@@ -26,6 +26,12 @@ npm run dev
 
 Open `http://localhost:3000`. Web Serial and Web Bluetooth require a supported browser and a secure context (HTTPS or localhost). The browser must run on the computer with the USB device attached.
 
+### Local AI vision backend
+
+Install the Python service and CPU PyTorch dependencies using the [vision backend setup guide](./vision_backend/README.md). Initial package and model-weight downloads require internet; after they are cached, object detection runs locally. Start it from PowerShell with one command: `.\vision_backend\start.ps1`. Then open **AI Vision** and select **Connect local AI**; the webcam opens only after this explicit action. The official YOLO11n weights are downloaded automatically on first connection. The service binds to loopback only; an HTTPS-hosted dashboard may require Chrome's **Local network access** permission.
+
+The backend processes webcam frames locally. Images are sent to the configured Mesh AI provider only after requesting a detailed visual answer or analyzing a captured frame. The standard YOLO COCO model does not recognize every object (including doors), and image positions are not physical distances. The ESP32 sensor reading is provided by the dashboard's active USB/BLE/Wi-Fi transport and remains an independent forward measurement.
+
 ## Server environment
 
 Copy `.env.example` to `.env.local` and add keys only on the server:
@@ -34,8 +40,9 @@ Copy `.env.example` to `.env.local` and add keys only on the server:
 cp .env.example .env.local
 ```
 
-- `MESH_API_KEY`: Enables server-side assistant and image requests through Mesh API. Gemini 2.5 Pro is used for image requests; DeepSeek V4 Flash is the default text model.
+- `MESH_API_KEY`: Enables detailed visual and general assistant requests through Mesh API. Gemini 2.5 Pro is used for image requests; DeepSeek V4 Flash is the default text model. The local YOLO scene summary and direct sensor-distance response do not require this key.
 - `ORS_API_KEY`: Enables real walking routes through OpenRouteService.
+- `NEXT_PUBLIC_SAFETRIX_VISION_URL`: Optional public URL for the local vision service; defaults to `http://127.0.0.1:8765`. This is not a secret.
 - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: Store short-lived remote sensor readings and queued commands.
 - `SAFETRIX_DEVICE_TOKEN`: A long random device credential embedded in the private ESP32 secrets header.
 - `SAFETRIX_WEB_TOKEN`: A separate long random key entered in the dashboard Hardware page for remote access.
@@ -103,7 +110,7 @@ Commands include `START_MONITORING`, `STOP_MONITORING`, `BUZZER_TEST`, and `BUZZ
 - The ultrasonic sensor is one forward-facing sensor and cannot tell whether turning is safe.
 - `NO_ECHO` is an unavailable reading, never a safe state.
 - AI may miss hazards and must not be used for immediate obstacle detection.
-- Camera access starts only after permission. A frame is uploaded for analysis only after explicit capture and request.
+- The local Python service starts camera access only after you connect it from AI Vision; OS camera permission may be required. Camera detection stays on the laptop. A frame is sent to Mesh only after a detailed visual request or explicit image analysis.
 - GPS is read only after permission. Navigation instructions come from the configured routing service and are not hazard detection.
 - The prototype is experimental; use established mobility aids and independent judgment.
 
