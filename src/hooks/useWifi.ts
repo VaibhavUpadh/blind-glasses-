@@ -38,7 +38,7 @@ function describeLocalWifiError(error: unknown) {
     normalized.includes("load failed") ||
     normalized.includes("permission")
   ) {
-    return "Could not reach the ESP32. Confirm this phone is connected to its Wi-Fi, allow Chrome's local-network access prompt, and check that /distance returns the required CORS headers.";
+    return "Could not read http://192.168.4.1/distance. Confirm this phone is connected to SAFETRIX, allow blind-glasses.vercel.app under Chrome's Local network access site permission, and ensure the ESP32 response includes Access-Control-Allow-Origin: * and Access-Control-Allow-Private-Network: true.";
   }
   return message;
 }

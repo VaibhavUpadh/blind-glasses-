@@ -162,16 +162,16 @@ function HardwarePage(props: FeaturePagesProps) {
       </div>
       <div className="feature-card-grid two">
         <article className="feature-card">
-          <div className="feature-card-title"><Wifi size={20} /><div><h3>Local Wi-Fi</h3><span>Same network · direct ESP32 connection</span></div></div>
+          <div className="feature-card-title"><Wifi size={20} /><div><h3>Local Wi-Fi</h3><span>ESP32 at 192.168.4.1 · port 80</span></div></div>
           <div className="feature-status"><span className={props.activeTransport === "wifi" ? "state-indicator active" : "state-indicator"} />{props.activeTransport === "wifi" && props.localWifiConnected ? "Active · ESP32 reachable" : "Available · not active"}</div>
           <label className="field-label" htmlFor="local-wifi-address">ESP32 address</label>
-          <input id="local-wifi-address" type="url" value={props.localWifiUrl} onChange={(event) => props.onLocalWifiUrlChange(event.target.value)} placeholder="http://192.168.4.1 (setup) or ESP32 IP" />
+          <input id="local-wifi-address" type="url" value={props.localWifiUrl} onChange={(event) => props.onLocalWifiUrlChange(event.target.value)} placeholder="http://192.168.4.1" />
           {props.localWifiDeviceIp && <p className="feature-note">ESP32 station IP: {props.localWifiDeviceIp}</p>}
           {props.localWifiError && <InfoMessage error>{props.localWifiError}</InfoMessage>}
           <button className="feature-button secondary" onClick={() => props.activeTransport === "wifi" && props.localWifiConnected ? props.onLocalWifiDisconnect() : props.onLocalWifiConnect(props.localWifiUrl)}>
             {props.activeTransport === "wifi" && props.localWifiConnected ? "Disconnect local Wi-Fi" : "Connect to local ESP32"}
           </button>
-          <p className="feature-note">Setup hotspot: join the printed SAFETRIX-XXXX network, then open http://192.168.4.1/ to configure home Wi-Fi. Connect with the setup page or local ESP32 IP. Public HTTPS pages may block direct local HTTP; use the encrypted remote relay instead.</p>
+          <p className="feature-note">First join the SAFETRIX hotspot in Android Wi-Fi settings; enter its password there, not on this page. The dashboard reads http://192.168.4.1/distance (port 80). Approve Chrome&apos;s Local network access permission. The ESP32 must allow CORS for the website to read its response.</p>
         </article>
         <article className="feature-card">
           <div className="feature-card-title"><Wifi size={20} /><div><h3>Remote Wi-Fi relay</h3><span>ESP32 through internet · Upstash-backed</span></div></div>
