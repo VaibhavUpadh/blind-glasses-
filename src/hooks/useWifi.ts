@@ -70,9 +70,12 @@ export function useLocalWifi() {
       if (typeof result.status !== "string" || !result.status.trim()) {
         throw new Error("The ESP32 /distance response is missing its status field.");
       }
+      const sensorDetected =
+        result.distance >= 0 &&
+        !/(not detecting|unavailable|no echo)/i.test(result.status);
       const parsed = parseSensorLine(JSON.stringify({
-        sensor: "ok",
-        distance_cm: result.distance,
+        sensor: sensorDetected ? "ok" : "unavailable",
+        ...(sensorDetected ? { distance_cm: result.distance } : {}),
       }));
       if (!parsed) throw new Error("The ESP32 returned an invalid sensor response.");
       setReading({
