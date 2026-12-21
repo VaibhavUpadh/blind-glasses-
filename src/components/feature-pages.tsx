@@ -610,6 +610,7 @@ function VisionPage(props: FeaturePagesProps) {
   };
 
   return (
+    <>
     <section className="feature-page">
       <div className="feature-intro">
         <p className="eyebrow">BROWSER CAMERA · LIVE DETECTION</p>
@@ -667,12 +668,12 @@ function VisionPage(props: FeaturePagesProps) {
           {currentDistance !== null && currentDistance <= preferences.warningCm
             ? <InfoMessage error>Obstacle warning: the forward ultrasonic sensor reports {currentDistance.toFixed(1)} cm. Use the ESP32 alert and established mobility aids; this reading is not linked to any camera object.</InfoMessage>
             : <InfoMessage>The range value is one forward measurement. It does not identify an object or establish whether a route is safe.</InfoMessage>}
-          <div className="feature-card-title vision-question-title"><Mic size={20} /><div><h3>Voice assistant</h3><span>Use the Assistant page for hands-free questions</span></div></div>
-          <p className="feature-note">Enable “Hey SAFETRIX” or tap the microphone there. Ask about visible objects or the separate forward sensor; typed questions are not used.</p>
           {props.capturedImage && <div className="captured-image"><Image src={props.capturedImage} width={640} height={480} unoptimized alt="Captured laptop camera frame" /><button className="icon-button" onClick={() => onCaptureImage(null)} aria-label="Discard captured image"><X size={16} /></button></div>}
         </article>
       </div>
     </section>
+    <AssistantPage {...props} />
+    </>
   );
 }
 
@@ -743,11 +744,21 @@ function isSensorQuestion(message: string): boolean {
 }
 
 function isSceneQuestion(message: string): boolean {
-  return /\b(front|ahead|obstacle|hazard|object|objects|see|seeing|person|people|someone|surroundings|around me|scene|camera|visible|nearby|in view|bottle|chair|table|car|door|bicycle|bus|truck|dog|cat|laptop|phone|cup|backpack)\b/i.test(message);
+  return /\b(front|ahead|obstacle|hazard|object|objects|see|seeing|person|people|someone|anyone|somebody|anybody|surroundings|around me|scene|camera|visible|nearby|in view|bottle|chair|table|car|door|bicycle|bus|truck|dog|cat|laptop|phone|cup|backpack)\b/i.test(message);
 }
 
 function canSummarizeSceneLocally(message: string): boolean {
   return isSceneQuestion(message) && !/\b(color|colour|sign|text|read|written|logo|brand|what kind|which .*|describe the .*picture)\b/i.test(message);
+}
+
+function joinNaturalList(items: string[]): string {
+  if (items.length < 2) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+function imagePositionPhrase(position: BrowserVisionDetection["image_position"]): string {
+  return position === "center" ? "near the center" : `on the ${position}`;
 }
 
 function summarizeScene(
@@ -755,41 +766,42 @@ function summarizeScene(
   message: string,
   sensor: { text: string; distanceCm: number | null },
 ): { answer: string; signature: string } {
-  const peopleQuestion = /\b(person|people|someone)\b/i.test(message);
+  const peopleQuestion = /\b(person|people|someone|anyone|somebody|anybody)\b/i.test(message);
   const doorQuestion = /\bdoors?\b/i.test(message);
   let description: string;
   if (doorQuestion) {
-    description = "The browser model does not include doors as a supported class, so I cannot confirm whether a door is present.";
+    description = "I can't confirm a door because this model doesn't include doors among its detectable classes.";
   } else if (peopleQuestion) {
     const people = detections.filter((detection) => detection.class_name.toLowerCase() === "person");
     if (people.length) {
-      const positions = [...new Set(people.map((person) => person.image_position))].join(" and ");
-      description = `The camera currently detects ${people.length === 1 ? "a person" : `${people.length} people`} at the ${positions} of the image. The camera does not measure their physical distance.`;
+      const positions = joinNaturalList([...new Set(people.map((person) => imagePositionPhrase(person.image_position)))]);
+      description = `I detect ${people.length === 1 ? "one person" : `${people.length} people`} ${positions} of the image.`;
     } else {
-      description = "The model does not detect a person in the current frame. It can miss people, so this is not proof that no one is present.";
+      description = "I don't detect a person in this frame, but the model can miss people.";
     }
   } else if (detections.length === 0) {
-    description = "The model did not detect supported objects in the current frame. It can miss objects, so this does not mean the path is clear.";
+    description = "I don't detect supported objects in this frame. The model can miss objects, so this doesn't mean the path is clear.";
   } else {
-    const groups = new Map<string, { count: number; positions: Set<string> }>();
+    const groups = new Map<string, { count: number; positions: Set<BrowserVisionDetection["image_position"]> }>();
     for (const detection of detections) {
-      const group = groups.get(detection.class_name) ?? { count: 0, positions: new Set<string>() };
+      const group = groups.get(detection.class_name) ?? { count: 0, positions: new Set<BrowserVisionDetection["image_position"]>() };
       group.count += 1;
       group.positions.add(detection.image_position);
       groups.set(detection.class_name, group);
     }
     const visible = [...groups.entries()].map(([name, group]) => {
-      const plural = name === "person" ? "people" : `${name}${name.endsWith("s") ? "" : "s"}`;
-      const singular = name === "scissors" ? "pair of scissors" : name;
-      const label = group.count === 1 ? `one ${singular}` : `${group.count} ${plural}`;
-      return `${label} (${[...group.positions].join(", ")})`;
+      const label = name === "person"
+        ? group.count === 1 ? "one person" : `${group.count} people`
+        : group.count === 1 ? `one ${name}` : `${group.count} ${name}${name.endsWith("s") ? "" : "s"}`;
+      const positions = joinNaturalList([...group.positions].map(imagePositionPhrase));
+      return positions ? `${label} ${positions}` : label;
     });
-    description = `The camera currently detects ${visible.join("; ")}. These are image positions, not object distances.`;
+    description = `I detect ${joinNaturalList(visible)} in the camera image. The model can miss objects.`;
   }
 
   const sensorText = sensor.distanceCm === null
     ? sensor.text
-    : `${sensor.text} It is not matched to a particular camera object.`;
+    : `Separately, the forward ultrasonic sensor reads ${sensor.distanceCm.toFixed(1)} cm straight ahead; it can't identify which object, if any, caused that reading.`;
   const signature = JSON.stringify({
     detections: detections
       .map(({ class_name, image_position }) => `${class_name}:${image_position}`)
