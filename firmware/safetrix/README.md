@@ -55,7 +55,7 @@ Public HTTPS pages may block requests to a private HTTP ESP32 address because of
 - BLE authenticated Wi-Fi provisioning characteristic: `beb54840-36e1-4688-b7f5-ea07361b26a8`
 - BLE Wi-Fi status/read/notify characteristic: `beb54841-36e1-4688-b7f5-ea07361b26a8`
 
-The firmware reads the ultrasonic sensor using a non-blocking echo sampler and controls local buzzer alerts even when no browser is connected. Browser telemetry can be stopped without disabling local obstacle detection. One dashboard transport is active at a time; switching transports disconnects the previous source before selecting the next.
+The firmware times each ultrasonic echo pulse directly with `pulseIn()` every 100 ms, uses a 25 ms echo timeout, and accepts readings from 2 to 400 cm. Local buzzer warning patterns continue even when no browser is connected. Browser telemetry can be stopped without disabling local obstacle detection. One dashboard transport is active at a time; switching transports disconnects the previous source before selecting the next.
 
 ## Hardware test checklist
 

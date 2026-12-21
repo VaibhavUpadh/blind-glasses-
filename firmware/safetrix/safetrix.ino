@@ -59,8 +59,8 @@ constexpr char kBleWifiStatusCharacteristicUuid[] = "beb54841-36e1-4688-b7f5-ea0
 constexpr uint8_t kTriggerPin = 5;
 constexpr uint8_t kEchoPin = 18;
 constexpr uint8_t kBuzzerPin = 19;
-constexpr unsigned long kEchoTimeoutMicros = 30000;
-constexpr unsigned long kSampleIntervalMs = 120;
+constexpr unsigned long kEchoTimeoutMicros = 25000;
+constexpr unsigned long kSampleIntervalMs = 100;
 constexpr unsigned long kCloudIntervalMs = 1500;
 constexpr unsigned long kCommandPollIntervalMs = 1200;
 constexpr unsigned long kWifiRetryIntervalMs = 10000;
@@ -68,6 +68,8 @@ constexpr unsigned long kWifiProvisionTimeoutMs = 30000;
 constexpr unsigned long kMqttRetryIntervalMs = 15000;
 constexpr float kWarningDistanceCm = 80.0f;
 constexpr float kCriticalDistanceCm = 30.0f;
+constexpr float kMinimumDistanceCm = 2.0f;
+constexpr float kMaximumDistanceCm = 400.0f;
 constexpr size_t kCommandBufferSize = 640;
 
 volatile bool telemetryEnabled = true;
@@ -75,6 +77,9 @@ bool sensorAvailable = false;
 bool buzzerOn = false;
 float distanceCm = 0.0f;
 unsigned long lastWifiRetryAt = 0;
+unsigned long lastSensorReadAtMs = 0;
+unsigned long lastBuzzerChangeAtMs = 0;
+unsigned long buzzerIntervalMs = 1200;
 volatile unsigned long buzzerTestUntil = 0;
 char commandBuffer[kCommandBufferSize];
 size_t commandLength = 0;
@@ -115,17 +120,6 @@ struct WifiProvisionRequest {
   char ssid[33];
   char password[64];
 };
-
-struct SensorSampler {
-  bool triggerStarted = false;
-  bool waitingForEcho = false;
-  bool echoStarted = false;
-  unsigned long triggerAtMicros = 0;
-  unsigned long echoStartedAtMicros = 0;
-  unsigned long sampleStartedAtMicros = 0;
-  unsigned long lastStartedAtMs = 0;
-};
-SensorSampler sensorSampler;
 
 const char kGoogleTrustServicesRootR1[] PROGMEM = R"PEM(
 -----BEGIN CERTIFICATE-----
@@ -406,59 +400,56 @@ void readCommands() {
 }
 
 bool serviceDistanceSampler(unsigned long now) {
-  const unsigned long nowMicros = micros();
-  if (!sensorSampler.triggerStarted && !sensorSampler.waitingForEcho &&
-      now - sensorSampler.lastStartedAtMs >= kSampleIntervalMs) {
-    sensorSampler.lastStartedAtMs = now;
-    digitalWrite(kTriggerPin, LOW);
-    delayMicroseconds(2);
-    digitalWrite(kTriggerPin, HIGH);
-    sensorSampler.triggerAtMicros = micros();
-    sensorSampler.triggerStarted = true;
-  }
+  if (now - lastSensorReadAtMs < kSampleIntervalMs) return false;
+  lastSensorReadAtMs = now;
 
-  if (sensorSampler.triggerStarted && micros() - sensorSampler.triggerAtMicros >= 10) {
-    digitalWrite(kTriggerPin, LOW);
-    sensorSampler.triggerStarted = false;
-    sensorSampler.waitingForEcho = true;
-    sensorSampler.echoStarted = false;
-    sensorSampler.sampleStartedAtMicros = micros();
-  }
+  digitalWrite(kTriggerPin, LOW);
+  delayMicroseconds(3);
+  digitalWrite(kTriggerPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(kTriggerPin, LOW);
 
-  if (!sensorSampler.waitingForEcho) return false;
-  const bool echoHigh = digitalRead(kEchoPin) == HIGH;
-  if (echoHigh && !sensorSampler.echoStarted) {
-    sensorSampler.echoStarted = true;
-    sensorSampler.echoStartedAtMicros = micros();
-  } else if (!echoHigh && sensorSampler.echoStarted) {
-    const unsigned long duration = micros() - sensorSampler.echoStartedAtMicros;
-    sensorAvailable = duration > 0 && duration <= kEchoTimeoutMicros;
-    if (sensorAvailable) distanceCm = duration * 0.0343f / 2.0f;
-    sensorSampler.waitingForEcho = false;
-    sensorSampler.echoStarted = false;
-    return true;
-  }
-
-  if (micros() - sensorSampler.sampleStartedAtMicros > kEchoTimeoutMicros) {
+  // Time the echo pulse directly; loop polling can miss edges while Wi-Fi/BLE work runs.
+  const unsigned long duration = pulseIn(kEchoPin, HIGH, kEchoTimeoutMicros);
+  if (duration == 0) {
     sensorAvailable = false;
-    sensorSampler.waitingForEcho = false;
-    sensorSampler.echoStarted = false;
     return true;
   }
-  return false;
+
+  const float measuredDistanceCm = duration * 0.0343f / 2.0f;
+  sensorAvailable = measuredDistanceCm >= kMinimumDistanceCm &&
+                    measuredDistanceCm <= kMaximumDistanceCm;
+  if (sensorAvailable) distanceCm = measuredDistanceCm;
+  return true;
 }
 
 bool localBuzzerDemand(unsigned long now) {
   if (static_cast<long>(buzzerTestUntil - now) > 0) {
     return true;
   }
-  if (!sensorAvailable || distanceCm > kWarningDistanceCm) {
+  if (!sensorAvailable || distanceCm > 150.0f) {
     return false;
   }
   if (distanceCm <= kCriticalDistanceCm) {
-    return now % 250 < 130;
+    return true;
   }
-  return now % 800 < 180;
+
+  if (distanceCm <= 50.0f) {
+    buzzerIntervalMs = 250;
+  } else if (distanceCm <= kWarningDistanceCm) {
+    buzzerIntervalMs = 500;
+  } else if (distanceCm <= 120.0f) {
+    buzzerIntervalMs = 800;
+  } else {
+    buzzerIntervalMs = 1200;
+  }
+
+  const unsigned long phaseDuration = buzzerOn ? 100 : buzzerIntervalMs - 100;
+  if (now - lastBuzzerChangeAtMs >= phaseDuration) {
+    buzzerOn = !buzzerOn;
+    lastBuzzerChangeAtMs = now;
+  }
+  return buzzerOn;
 }
 
 void publishReading() {
