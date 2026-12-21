@@ -505,7 +505,114 @@ void handleLocalStatus() {
   localWifiServer.send(200, "application/json", reading);
 }
 
-void handleConfigurationPage() {
+void handleLocalDashboardPage() {
+  static const char page[] PROGMEM = R"DASH(
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090b10">
+<title>SAFETRIX - Device Dashboard</title><style>
+:root{color-scheme:dark;--background:#090b10;--panel:#11151d;--line:#242b38;--muted:#98a2b3;--text:#f4f7fb;--cyan:#55d7d1;--blue:#5d82ff;--red:#ff5c72;--amber:#ff9f43;--caution:#f6c768}
+*{box-sizing:border-box}html,body{min-height:100%;margin:0}body{background:var(--background);color:var(--text);font:15px Arial,Helvetica,sans-serif}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible{outline:3px solid #78aaff;outline-offset:3px}
+.app-shell{min-height:100vh;display:grid;grid-template-columns:220px minmax(0,1fr)}
+.sidebar{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;border-right:1px solid var(--line);background:#0d1016;padding:22px 14px 18px}
+.brand{display:flex;align-items:center;gap:11px;padding:0 8px 28px}.brand-mark{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;color:#071416;background:linear-gradient(135deg,#72e8df,#5e9cff);font-size:20px;font-weight:900;box-shadow:0 8px 24px #55d7d11f}
+.brand strong{display:block;letter-spacing:.11em;font-size:15px}.brand span{display:block;margin-top:3px;color:var(--muted);font-size:9px;letter-spacing:.16em}
+.sidebar nav{display:flex;flex-direction:column;gap:5px}.nav-item{height:44px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:10px;color:#9da7b8;text-decoration:none;font-size:12px}.nav-item:hover{background:#141923;color:#fff}.nav-item.active{border-left:2px solid var(--cyan);background:linear-gradient(90deg,#55d7d126,#5d82ff14);color:#78e1dc}
+.prototype-note{display:flex;gap:9px;margin-top:auto;padding:12px 10px;border:1px solid #242a36;border-radius:10px;color:#8f99aa;font-size:10px;line-height:1.4}.prototype-note strong{display:block;margin-bottom:3px;color:#c7ced9;font-size:11px}
+.main-content{width:100%;max-width:1380px;margin:0 auto;padding:26px 32px 40px}.topbar{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:22px}
+.eyebrow{margin:0 0 5px;color:#7f8999;font-size:10px;letter-spacing:.16em;font-weight:800}.topbar h1{margin:0;font-size:28px;letter-spacing:-.03em}
+.connection-pill{min-height:44px;display:flex;align-items:center;gap:8px;padding:0 14px;border:1px solid #303846;border-radius:12px;background:#171c25;color:#dce2ea;font-size:11px}
+.connection-pill.connected{border-color:#55d7d173;color:#7ee8e2}.connection-pill.disconnected{border-color:#ff5c7273;color:#ffc1ca}
+.alert-banner{display:none;align-items:center;gap:9px;margin-bottom:16px;padding:12px 14px;border:1px solid #ff5c7259;border-radius:10px;background:#ff5c7214;color:#ffc1ca;font-size:12px}.alert-banner.visible{display:flex}
+.dashboard-grid{display:grid;grid-template-columns:minmax(380px,1.25fr) minmax(300px,.75fr);gap:16px}
+.panel{min-width:0;border:1px solid var(--line);border-radius:16px;background:linear-gradient(145deg,#131821fa,#0e121afa);box-shadow:0 16px 40px #0002}
+.distance-panel,.hardware-panel,.quick-panel,.activity-panel{min-height:278px;padding:20px}.panel-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}.panel-heading h2{margin:0;font-size:16px}
+.sensor-badge{padding:6px 8px;border-radius:7px;background:#242a35;color:#9ea7b5;font-size:9px;letter-spacing:.08em}.sensor-badge.ok{background:#55d7d11f;color:#79dfd9}
+.distance-layout{height:190px;display:flex;align-items:center;justify-content:center;gap:36px}
+.distance-ring{--distance-color:#8892a6;--signal:0deg;position:relative;width:142px;height:142px;flex:0 0 auto;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--distance-color) var(--signal),#242b38 0)}
+.distance-ring:after{position:absolute;inset:7px;border-radius:50%;background:#11151d;content:""}
+.distance-inner{z-index:1;width:112px;height:112px;display:flex;align-items:baseline;justify-content:center;padding-top:39px;border:1px solid #293140;border-radius:50%;background:#10141c}
+.distance-inner strong{font-size:42px;line-height:1;letter-spacing:-.05em}.distance-inner span{margin-left:5px;color:#9aa3b2;font-size:13px}
+.distance-status{display:flex;align-items:flex-start;gap:9px;min-width:155px}.status-dot{width:8px;height:8px;flex:0 0 auto;margin-top:4px;border-radius:50%;box-shadow:0 0 12px currentColor}
+.distance-status strong{font-size:12px;letter-spacing:.08em}.distance-status p{margin:5px 0 0;color:#8993a3;font-size:12px;line-height:1.45}
+.threshold-track{height:5px;display:grid;grid-template-columns:30fr 50fr 70fr 50fr;gap:3px}.threshold{border-radius:3px}.critical{background:var(--red)}.warning{background:var(--amber)}.caution{background:var(--caution)}.safe{background:#32d6d0}
+.threshold-labels{display:flex;justify-content:space-between;margin-top:6px;color:#717b8b;font-size:9px}
+.status-list{margin:16px 0 12px}.status-row{min-height:42px;display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:1px solid #202631;color:#bbc3cf;font-size:12px}.status-row strong{color:#8d96a5;font-size:11px;text-align:right}.status-row strong.text-active{color:#70dcd6}
+.primary-action{width:100%;min-height:46px;display:flex;align-items:center;gap:9px;padding:0 12px;border:0;border-radius:10px;background:linear-gradient(90deg,#5f86cf,#5e68bb);color:#fff;font-size:12px}.primary-action span:last-child{margin-left:auto}
+.quick-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:16px}.quick-grid button{min-height:54px;display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid #252c38;border-radius:10px;background:#171c25;color:#cbd2dc;text-align:left;font-size:11px}.quick-grid button:hover{border-color:#4c5a70;background:#1b222d}
+.empty-state{height:210px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:#7f8999;font-size:12px;text-align:center}.activity-state{color:#aeb8c6;line-height:1.55}.activity-state strong{display:block;margin-bottom:7px;color:#79dfd9;font-size:12px}
+.notice{min-height:18px;margin:10px 0 0;color:#9aa4b4;font-size:10px;line-height:1.5}.notice.error{color:#ffc1ca}.browser-note{margin-top:12px;color:#9ca5b4;font-size:11px}
+.bottom-nav{display:none}
+@media(max-width:900px){.app-shell{display:block;padding-bottom:68px}.sidebar{display:none}.main-content{padding:18px 14px 24px}.topbar h1{font-size:22px}.dashboard-grid{grid-template-columns:1fr}.distance-panel,.hardware-panel,.quick-panel,.activity-panel{min-height:auto}.distance-layout{gap:20px}.bottom-nav{position:fixed;z-index:20;right:0;bottom:0;left:0;height:64px;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:#0c0f15f5;backdrop-filter:blur(14px)}.bottom-nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:#7f8999;text-decoration:none;font-size:9px}.bottom-nav a.active{color:#75ddd7}}
+@media(max-width:430px){.distance-layout{justify-content:space-around;gap:12px}.distance-ring{width:126px;height:126px}.distance-inner{width:98px;height:98px;padding-top:34px}.distance-inner strong{font-size:36px}.distance-status{min-width:130px}}
+</style></head><body><div class="app-shell">
+<aside class="sidebar"><div class="brand"><div class="brand-mark" aria-hidden="true">S</div><div><strong>SAFETRIX</strong><span>SMART GLASSES</span></div></div>
+<nav aria-label="Dashboard navigation"><a class="nav-item active" href="#dashboard">Dashboard</a><a class="nav-item" href="#hardware">Hardware</a><a class="nav-item" href="#controls">Quick controls</a><a class="nav-item" href="/setup">Wi-Fi Setup</a></nav>
+<div class="prototype-note"><span>!</span><div><strong>Experimental prototype</strong>Not a mobility safety guarantee</div></div></aside>
+<main class="main-content" id="dashboard"><header class="topbar"><div><p class="eyebrow">CONTROL CENTRE</p><h1>Dashboard</h1></div><div class="connection-pill connected" id="connectionPill"><span aria-hidden="true">●</span><span id="connectionLabel">Local Wi-Fi Connected</span></div></header>
+<div class="alert-banner" id="alert" role="alert">ESP32 is unreachable. Stay connected to SAFETRIX Wi-Fi and reload.</div>
+<section class="dashboard-grid" aria-label="SAFETRIX dashboard">
+<article class="panel distance-panel"><div class="panel-heading"><div><p class="eyebrow">FORWARD OBSTACLE</p><h2>Live distance</h2></div><span class="sensor-badge" id="sensorBadge">CONNECTING</span></div>
+<div class="distance-layout"><div class="distance-ring" id="ring"><div class="distance-inner"><strong id="distance">--</strong><span>cm</span></div></div>
+<div class="distance-status"><span class="status-dot" id="dot"></span><div><strong id="sensorState">WAITING FOR SENSOR</strong><p id="deviceStatus">Reading the real ultrasonic sensor...</p></div></div></div>
+<div class="threshold-track" aria-label="Distance thresholds"><span class="threshold critical"></span><span class="threshold warning"></span><span class="threshold caution"></span><span class="threshold safe"></span></div>
+<div class="threshold-labels"><span>0 cm</span><span>30 cm</span><span>80 cm</span><span>150+ cm</span></div></article>
+<article class="panel hardware-panel" id="hardware"><div class="panel-heading"><div><p class="eyebrow">HARDWARE</p><h2>ESP32 status</h2></div><span aria-hidden="true">ESP32</span></div>
+<div class="status-list"><div class="status-row"><span>Wi-Fi connection</span><strong class="text-active" id="wifiStatus">Local connected</strong></div>
+<div class="status-row"><span>Active source</span><strong class="text-active">Local Wi-Fi</strong></div>
+<div class="status-row"><span>Sensor</span><strong id="sensorAvailability">Waiting</strong></div>
+<div class="status-row"><span>Update rate</span><strong>500 ms</strong></div>
+<div class="status-row"><span>Last reading</span><strong id="lastUpdate">--</strong></div></div>
+<button class="primary-action" id="refreshButton"><span>Refresh reading</span><span aria-hidden="true">&gt;</span></button></article>
+<article class="panel quick-panel" id="controls"><div class="panel-heading"><div><p class="eyebrow">QUICK CONTROLS</p><h2>Hardware actions</h2></div></div>
+<div class="quick-grid"><button id="buzzerTest"><span aria-hidden="true">!</span><span>Test buzzer</span></button><button id="buzzerOff"><span aria-hidden="true">OFF</span><span>Stop test</span></button></div>
+<p class="notice" id="message" role="status">Commands are sent directly to the ESP32.</p></article>
+<article class="panel activity-panel"><div class="panel-heading"><div><p class="eyebrow">DEVICE CONNECTION</p><h2>Local dashboard</h2></div></div>
+<div class="empty-state"><div class="activity-state"><strong>ESP32 direct connection</strong>This page is served by the device. It works without Vercel or internet access.</div></div></article>
+</section><p class="browser-note">Experimental assistive technology. Do not rely on this prototype as your only mobility aid.</p>
+</main></div>
+<nav class="bottom-nav" aria-label="Quick navigation"><a class="active" href="#dashboard">Dashboard</a><a href="#hardware">Status</a><a href="#controls">Controls</a><a href="/setup">Wi-Fi setup</a></nav>
+<script>
+const $=id=>document.getElementById(id),ring=$("ring"),alertBox=$("alert");
+function setConnected(connected){$("connectionPill").classList.toggle("connected",connected);$("connectionPill").classList.toggle("disconnected",!connected);$("connectionLabel").textContent=connected?"Local Wi-Fi Connected":"ESP32 Disconnected";$("wifiStatus").textContent=connected?"Local connected":"Disconnected";$("wifiStatus").classList.toggle("text-active",connected);$("sensorBadge").textContent=connected?"ESP32 ACTIVE":"NOT CONNECTED";$("sensorBadge").classList.toggle("ok",connected);alertBox.classList.toggle("visible",!connected)}
+async function update(){
+ try{
+  const response=await fetch("/distance",{cache:"no-store"});
+  if(!response.ok)throw new Error("ESP32 returned HTTP "+response.status);
+  const data=await response.json();setConnected(true);
+  const distance=typeof data.distance==="number"&&Number.isFinite(data.distance)&&data.distance>=0?data.distance:null;
+  const available=distance!==null;
+  const state=available?(distance<=30?["CRITICAL","#ff5c72"]:distance<80?["WARNING","#ff9f43"]:distance<=150?["CAUTION","#f6c768"]:["SAFE MONITORING","#32d6d0"]):["SENSOR UNAVAILABLE","#8892a6"];
+  $("distance").textContent=available?distance.toFixed(distance%1===0?0:1):"--";
+  $("sensorState").textContent=state[0];$("sensorState").style.color=state[1];
+  $("deviceStatus").textContent=typeof data.status==="string"?data.status:(available?"Reading received":"No valid sensor reading");
+  $("sensorAvailability").textContent=available?"Available":"Unavailable";$("sensorAvailability").classList.toggle("text-active",available);
+  $("lastUpdate").textContent=new Date().toLocaleTimeString();
+  ring.style.setProperty("--distance-color",state[1]);ring.style.setProperty("--signal",available?Math.max(4,Math.min(100,distance/200*100))*3.6+"deg":"0deg");
+  $("dot").style.background=state[1];$("dot").style.color=state[1];
+ }catch(error){
+  setConnected(false);$("distance").textContent="--";$("sensorState").textContent="DEVICE UNREACHABLE";$("sensorState").style.color="#ff5c72";
+  $("deviceStatus").textContent=error instanceof Error?error.message:"Could not read the ESP32.";
+  $("sensorAvailability").textContent="Unavailable";$("sensorAvailability").classList.remove("text-active");
+  ring.style.setProperty("--distance-color","#ff5c72");ring.style.setProperty("--signal","0deg");$("dot").style.background="#ff5c72";$("dot").style.color="#ff5c72";
+ }
+}
+async function command(name){
+ const message=$("message");message.classList.remove("error");message.textContent="Sending command...";
+ try{const response=await fetch("/api/command",{method:"POST",headers:{"Content-Type":"text/plain"},body:name});
+  if(!response.ok){const data=await response.json();throw new Error(data.error||"Command failed.");}
+  message.textContent=name==="BUZZER_TEST"?"Buzzer test started.":"Buzzer test stopped.";
+ }catch(error){message.textContent=error instanceof Error?error.message:"Could not send command.";message.classList.add("error");}
+}
+$("refreshButton").addEventListener("click",()=>void update());$("buzzerTest").addEventListener("click",()=>void command("BUZZER_TEST"));$("buzzerOff").addEventListener("click",()=>void command("BUZZER_OFF"));
+async function poll(){await update();window.setTimeout(poll,500)}void poll();
+</script></body></html>
+)DASH";
+  addLocalCorsHeaders();
+  localWifiServer.send_P(200, "text/html; charset=utf-8", page);
+}
+
+void handleWifiSetupPage() {
   static const char page[] PROGMEM = R"HTML(
 <!doctype html><html lang="en"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SAFETRIX Wi-Fi setup</title><style>
@@ -637,7 +744,8 @@ void handleLocalCommand() {
 }
 
 void startLocalWifiServer() {
-  localWifiServer.on("/", HTTP_GET, handleConfigurationPage);
+  localWifiServer.on("/", HTTP_GET, handleLocalDashboardPage);
+  localWifiServer.on("/setup", HTTP_GET, handleWifiSetupPage);
   localWifiServer.on("/distance", HTTP_GET, handleLocalDistance);
   localWifiServer.on("/distance", HTTP_OPTIONS, handleLocalOptions);
   localWifiServer.on("/api/status", HTTP_GET, handleLocalStatus);
@@ -668,7 +776,7 @@ void startWifiAccessPoint() {
     captiveDnsServer.start(53, "*", apAddress);
     captiveDnsStarted = true;
     char message[100];
-    snprintf(message, sizeof(message), "Wi-Fi setup: join %s and open http://192.168.4.1/", accessPointName);
+    snprintf(message, sizeof(message), "Dashboard: join %s and open http://192.168.4.1/ (Wi-Fi setup: /setup)", accessPointName);
     sendSerialLine(message);
   } else {
     sendSerialLine("Could not start the SAFETRIX Wi-Fi setup access point.");
