@@ -9,8 +9,8 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 - **Wi-Fi Setup:** A separate page provisions network credentials to the ESP32 over authenticated BLE and displays connection state and IP address.
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
-- **AI Vision:** Local Python/PyTorch YOLO11n webcam detection with tracked, labelled bounding boxes; the forward ESP32 range stays separate.
-- **Assistant:** Typed, automatic tap-to-talk, and opt-in “Hey SAFETRIX” voice questions; common object and sensor questions use current local readings, with spoken answers and a stop-speaking control.
+- **AI Vision:** Browser-side TensorFlow.js COCO-SSD webcam detection with tracked, labelled bounding boxes; the forward ESP32 range stays separate and appears as its own camera overlay.
+- **Assistant:** Voice-only tap-to-talk and opt-in “Hey SAFETRIX” questions; common object and sensor questions use current readings, with spoken answers and a stop-speaking control.
 - **Settings:** Locally saved obstacle thresholds, voice controls, language, and optional emergency phone shortcut.
 
 Navigation uses OpenStreetMap search and OpenRouteService walking directions through its current `api.heigit.org` endpoint. Common scene and sensor answers are generated from live local data. Detailed image questions and general cloud AI answers use the Mesh API with Gemini 2.5 Pro or DeepSeek V4 Flash and require `MESH_API_KEY`; walking directions require `ORS_API_KEY`. Missing keys and unavailable services produce explicit errors rather than mock results.
@@ -26,11 +26,9 @@ npm run dev
 
 Open `http://localhost:3000`. Web Serial and Web Bluetooth require a supported browser and a secure context (HTTPS or localhost). The browser must run on the computer with the USB device attached.
 
-### Local AI vision backend
+### Browser AI vision
 
-Install the Python service and CPU PyTorch dependencies using the [vision backend setup guide](./vision_backend/README.md). Initial package and model-weight downloads require internet; after they are cached, object detection runs locally. Start it from PowerShell with one command: `.\vision_backend\start.ps1`. Then open **AI Vision** and select **Connect local AI**; the webcam opens only after this explicit action. The official YOLO11n weights are downloaded automatically on first connection. The service binds to loopback only; an HTTPS-hosted dashboard may require Chrome's **Local network access** permission.
-
-The backend processes webcam frames locally. Images are sent to the configured Mesh AI provider only after requesting a detailed visual answer or analyzing a captured frame. The standard YOLO COCO model does not recognize every object (including doors), and image positions are not physical distances. The ESP32 sensor reading is provided by the dashboard's active USB/BLE/Wi-Fi transport and remains an independent forward measurement.
+Open **AI Vision** and select **Start laptop camera**; the browser asks for camera permission and runs TensorFlow.js COCO-SSD detection with lightweight box tracking. The first start downloads the model from TensorFlow's model host and requires internet. No Python service or local-network permission is needed. Camera frames remain in the browser for detection; a frame is sent to Mesh only when a detailed visual question explicitly needs cloud analysis. COCO-SSD does not recognize every object (for example, doors), and image positions are not physical distances. The ESP32 reading is displayed as a separate forward measurement, never assigned to a detected object.
 
 ## Server environment
 
@@ -40,9 +38,8 @@ Copy `.env.example` to `.env.local` and add keys only on the server:
 cp .env.example .env.local
 ```
 
-- `MESH_API_KEY`: Enables detailed visual and general assistant requests through Mesh API. Gemini 2.5 Pro is used for image requests; DeepSeek V4 Flash is the default text model. The local YOLO scene summary and direct sensor-distance response do not require this key.
+- `MESH_API_KEY`: Enables detailed visual and general assistant requests through Mesh API. Gemini 2.5 Pro is used for image requests; DeepSeek V4 Flash is the default text model. Browser scene summaries and direct sensor-distance responses do not require this key.
 - `ORS_API_KEY`: Enables real walking routes through OpenRouteService.
-- `NEXT_PUBLIC_SAFETRIX_VISION_URL`: Optional public URL for the local vision service; defaults to `http://127.0.0.1:8765`. This is not a secret.
 - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: Store short-lived remote sensor readings and queued commands.
 - `SAFETRIX_DEVICE_TOKEN`: A long random device credential embedded in the private ESP32 secrets header.
 - `SAFETRIX_WEB_TOKEN`: A separate long random key entered in the dashboard Hardware page for remote access.

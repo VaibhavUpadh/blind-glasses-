@@ -1,4 +1,6 @@
-# SAFETRIX local vision service
+# Optional SAFETRIX Python vision service
+
+The current website does not require this optional service. Its AI Vision page opens the laptop camera and runs browser-side TensorFlow.js COCO-SSD detection directly. Use this Python/YOLO backend only if you specifically want to run the separate FastAPI service.
 
 This service runs the webcam and YOLO inference on the laptop. It is separate from the ESP32: the ESP32 continues to report its ultrasonic range, and the website displays that single forward measurement separately from camera detections. The server does not open the webcam until you press **Connect local AI** in the website.
 

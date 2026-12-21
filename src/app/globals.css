@@ -198,7 +198,13 @@ button:focus-visible { outline: 3px solid #78aaff; outline-offset: 3px; }
 .field-label { display: block; margin: 15px 0 7px; color: #adb7c5; font-size: 11px; }
 .camera-preview { height: 260px; display: grid; place-items: center; margin-top: 15px; overflow: hidden; border: 1px solid #29313e; border-radius: 10px; background: #090c11; }
 .camera-preview video { width: 100%; height: 100%; object-fit: cover; }
-.vision-preview img { width: 100%; height: 100%; object-fit: contain; background: #090c11; }
+.vision-preview { position: relative; }
+.vision-preview img, .browser-camera-canvas { width: 100%; height: 100%; object-fit: contain; background: #090c11; }
+.browser-camera-canvas { display: block; }
+.browser-vision-source { position: fixed; top: 0; left: -10000px; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.sensor-camera-overlay { position: absolute; z-index: 2; top: 9px; left: 9px; display: inline-flex; align-items: center; gap: 6px; max-width: calc(100% - 18px); padding: 7px 9px; border: 1px solid rgba(126,219,214,.45); border-radius: 8px; color: #e8fffd; background: rgba(8,13,19,.86); font-size: 10px; font-weight: 650; pointer-events: none; }
+.sensor-camera-overlay svg { flex: 0 0 auto; color: #7edbd6; }
+.sensor-camera-overlay span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .camera-placeholder { display: flex; flex-direction: column; align-items: center; gap: 10px; color: #778293; font-size: 11px; }
 .camera-card .button-row .feature-button { margin-top: 0; }
 .detection-list { margin-top: 15px; padding-top: 12px; border-top: 1px solid #252d39; }
