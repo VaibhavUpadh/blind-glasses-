@@ -8,6 +8,7 @@ export interface SensorReading {
   transport: SensorTransport;
   receivedAt: number;
   raw: string;
+  deviceStatus?: string;
 }
 
 export type ObstacleState = "safe" | "caution" | "warning" | "critical" | "unavailable";

@@ -99,7 +99,7 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
             </div>
             <div className="distance-status">
               <span className="status-dot" style={{ background: presentation.color }} />
-              <div><strong style={{ color: presentation.color }}>{presentation.label}</strong><p>{presentation.detail}</p></div>
+              <div><strong style={{ color: presentation.color }}>{presentation.label}</strong><p>{reading?.deviceStatus ?? presentation.detail}</p></div>
             </div>
           </div>
           <div className="threshold-track" aria-label="Distance threshold visualization">
@@ -116,7 +116,7 @@ function Dashboard({ reading, incoming, connected, bluetoothConnected, localWifi
             <div className="status-row"><div><Wifi size={17} /><span>Wi-Fi</span></div><strong className={activeTransport === "wifi" ? "text-active" : ""}>{mqttWifiConnected ? "Secure MQTT" : remoteWifiDeviceOnline ? "Remote online" : remoteWifiConnected ? "Relay connected" : localWifiConnected ? "Local connected" : "Disconnected"}</strong></div>
             <div className="status-row"><div><Radio size={17} /><span>Active source</span></div><strong className="text-active">{activeSource}</strong></div>
             <div className="status-row"><div><Activity size={17} /><span>Connection uptime</span></div><strong>{activeTransport ? connectionUptime : "—"}</strong></div>
-            <div className="status-row"><div><Activity size={17} /><span>Sensor</span></div><strong className={sensorAvailable ? "text-active" : ""}>{reading?.sensor === "no_echo" ? "NO_ECHO" : sensorAvailable ? "Available" : "Unavailable"}</strong></div>
+            <div className="status-row"><div><Activity size={17} /><span>Sensor</span></div><strong className={sensorAvailable ? "text-active" : ""}>{reading?.sensor === "no_echo" ? "NO_ECHO" : sensorAvailable ? reading.deviceStatus ?? "Available" : "Unavailable"}</strong></div>
             <div className="status-row"><div><Volume2 size={17} /><span>Buzzer</span></div><strong>{reading?.buzzer ?? "Unknown"}</strong></div>
             <div className="status-row"><div><Activity size={17} /><span>Last reading</span></div><strong>{reading ? new Date(reading.receivedAt).toLocaleTimeString() : "—"}</strong></div>
           </div>
@@ -276,6 +276,12 @@ export default function Home() {
         : null;
   const reading = managedReading;
   const serialError = serial.error ?? bluetooth.error;
+  const dashboardWifiError = wifiTargetMode === "local"
+    ? localWifi.error
+    : wifiTargetMode === "remote"
+      ? remoteWifi.error
+      : mqttWifi.error;
+  const connectionError = serialError ?? (activeTab === "Dashboard" ? dashboardWifiError : null);
   const connected = serial.connected;
   const bluetoothConnected = bluetooth.connected;
   const localWifiConnected = localWifi.connected;
@@ -427,7 +433,7 @@ export default function Home() {
           </div>
         </header>
 
-        {serialError && <div className="alert-banner" role="alert"><ShieldAlert size={18} /><span>{serialError}</span></div>}
+        {connectionError && <div className="alert-banner" role="alert"><ShieldAlert size={18} /><span>{connectionError}</span></div>}
         {preferencesError && <div className="alert-banner" role="alert"><ShieldAlert size={18} /><span>{preferencesError}</span></div>}
 
         {activeTab === "Dashboard" ? (
