@@ -25,6 +25,9 @@
 #ifndef SAFETRIX_DEVICE_TOKEN
 #define SAFETRIX_DEVICE_TOKEN ""
 #endif
+#ifndef SAFETRIX_AP_SSID
+#define SAFETRIX_AP_SSID "SAFETRIX"
+#endif
 #ifndef SAFETRIX_AP_PASSWORD
 #define SAFETRIX_AP_PASSWORD ""
 #endif
@@ -650,19 +653,13 @@ void startLocalWifiServer() {
 
 void startWifiAccessPoint() {
   if (accessPointStarted) return;
-  if (strlen(SAFETRIX_AP_PASSWORD) < 12) {
-    sendSerialLine("Wi-Fi setup AP disabled: configure a unique SAFETRIX_AP_PASSWORD of at least 12 characters.");
+  const size_t ssidLength = strlen(SAFETRIX_AP_SSID);
+  const size_t passwordLength = strlen(SAFETRIX_AP_PASSWORD);
+  if (ssidLength == 0 || ssidLength > 32 || passwordLength < 8 || passwordLength > 63) {
+    sendSerialLine("Wi-Fi setup AP disabled: configure a valid SAFETRIX_AP_SSID and an 8-63 character SAFETRIX_AP_PASSWORD.");
     return;
   }
-  const uint8_t mac[6] = {
-      static_cast<uint8_t>(ESP.getEfuseMac() >> 40),
-      static_cast<uint8_t>(ESP.getEfuseMac() >> 32),
-      static_cast<uint8_t>(ESP.getEfuseMac() >> 24),
-      static_cast<uint8_t>(ESP.getEfuseMac() >> 16),
-      static_cast<uint8_t>(ESP.getEfuseMac() >> 8),
-      static_cast<uint8_t>(ESP.getEfuseMac()),
-  };
-  snprintf(accessPointName, sizeof(accessPointName), "SAFETRIX-%02X%02X", mac[4], mac[5]);
+  strlcpy(accessPointName, SAFETRIX_AP_SSID, sizeof(accessPointName));
   WiFi.mode(WIFI_AP_STA);
   const IPAddress apAddress(192, 168, 4, 1);
   WiFi.softAPConfig(apAddress, apAddress, IPAddress(255, 255, 255, 0));
@@ -902,8 +899,9 @@ void setup() {
   BLEService service = bleServer.createService(BLEUUID(kBleServiceUuid));
   bleCharacteristic = service.createCharacteristic(
       BLEUUID(kBleCharacteristicUuid),
-      BLEProperty::Read | BLEProperty::Notify,
-      BLEPermission::ReadOpen);
+      BLEProperty::Read | BLEProperty::Notify | BLEProperty::Write,
+      BLEPermission::ReadOpen | BLEPermission::WriteOpen);
+  bleCharacteristic.onWrite(onBleWrite);
   bleCommandCharacteristic = service.createCharacteristic(
       BLEUUID(kBleCommandCharacteristicUuid),
       BLEProperty::Write,
