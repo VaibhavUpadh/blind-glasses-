@@ -715,9 +715,9 @@ interface SpeechRecognitionLike {
 
 type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 
-type AssistantModel = "google/gemini-2.5-pro" | "deepseek/deepseek-v4-flash";
+type AssistantModel = "google/gemini-2.5-flash" | "deepseek/deepseek-v4-flash";
 
-const GEMINI_MODEL: AssistantModel = "google/gemini-2.5-pro";
+const GEMINI_MODEL: AssistantModel = "google/gemini-2.5-flash";
 const DEEPSEEK_MODEL: AssistantModel = "deepseek/deepseek-v4-flash";
 
 function questionAfterWakePhrase(transcript: string): string | null {
@@ -744,70 +744,7 @@ function isSensorQuestion(message: string): boolean {
 }
 
 function isSceneQuestion(message: string): boolean {
-  return /\b(front|ahead|obstacle|hazard|object|objects|see|seeing|person|people|someone|anyone|somebody|anybody|surroundings|around me|scene|camera|visible|nearby|in view|bottle|chair|table|car|door|bicycle|bus|truck|dog|cat|laptop|phone|cup|backpack)\b/i.test(message);
-}
-
-function canSummarizeSceneLocally(message: string): boolean {
-  return isSceneQuestion(message) && !/\b(color|colour|sign|text|read|written|logo|brand|what kind|which .*|describe the .*picture)\b/i.test(message);
-}
-
-function joinNaturalList(items: string[]): string {
-  if (items.length < 2) return items[0] ?? "";
-  if (items.length === 2) return `${items[0]} and ${items[1]}`;
-  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
-}
-
-function imagePositionPhrase(position: BrowserVisionDetection["image_position"]): string {
-  return position === "center" ? "near the center" : `on the ${position}`;
-}
-
-function summarizeScene(
-  detections: BrowserVisionDetection[],
-  message: string,
-  sensor: { text: string; distanceCm: number | null },
-): { answer: string; signature: string } {
-  const peopleQuestion = /\b(person|people|someone|anyone|somebody|anybody)\b/i.test(message);
-  const doorQuestion = /\bdoors?\b/i.test(message);
-  let description: string;
-  if (doorQuestion) {
-    description = "I can't confirm a door because this model doesn't include doors among its detectable classes.";
-  } else if (peopleQuestion) {
-    const people = detections.filter((detection) => detection.class_name.toLowerCase() === "person");
-    if (people.length) {
-      const positions = joinNaturalList([...new Set(people.map((person) => imagePositionPhrase(person.image_position)))]);
-      description = `I detect ${people.length === 1 ? "one person" : `${people.length} people`} ${positions} of the image.`;
-    } else {
-      description = "I don't detect a person in this frame, but the model can miss people.";
-    }
-  } else if (detections.length === 0) {
-    description = "I don't detect supported objects in this frame. The model can miss objects, so this doesn't mean the path is clear.";
-  } else {
-    const groups = new Map<string, { count: number; positions: Set<BrowserVisionDetection["image_position"]> }>();
-    for (const detection of detections) {
-      const group = groups.get(detection.class_name) ?? { count: 0, positions: new Set<BrowserVisionDetection["image_position"]>() };
-      group.count += 1;
-      group.positions.add(detection.image_position);
-      groups.set(detection.class_name, group);
-    }
-    const visible = [...groups.entries()].map(([name, group]) => {
-      const label = name === "person"
-        ? group.count === 1 ? "one person" : `${group.count} people`
-        : group.count === 1 ? `one ${name}` : `${group.count} ${name}${name.endsWith("s") ? "" : "s"}`;
-      const positions = joinNaturalList([...group.positions].map(imagePositionPhrase));
-      return positions ? `${label} ${positions}` : label;
-    });
-    description = `I detect ${joinNaturalList(visible)} in the camera image. The model can miss objects.`;
-  }
-
-  const sensorText = sensor.distanceCm === null
-    ? sensor.text
-    : `Separately, the forward ultrasonic sensor reads ${sensor.distanceCm.toFixed(1)} cm straight ahead; it can't identify which object, if any, caused that reading.`;
-  const signature = JSON.stringify({
-    detections: detections
-      .map(({ class_name, image_position }) => `${class_name}:${image_position}`)
-      .sort(),
-  });
-  return { answer: `${description} ${sensorText}`, signature };
+  return /\b(front|ahead|obstacle|hazard|object|objects|see|seeing|person|people|someone|anyone|somebody|anybody|surroundings?|around|environment|room|place|scene|camera|image|picture|view|here|visible|nearby|in view|bottle|chair|table|car|door|bicycle|bus|truck|dog|cat|laptop|phone|cup|backpack)\b/i.test(message);
 }
 
 declare global {
@@ -838,7 +775,6 @@ function AssistantPage(props: FeaturePagesProps) {
   const responseTimerRef = useRef<number | null>(null);
   const restartTimerRef = useRef<number | null>(null);
   const stopSpeechTimerRef = useRef<number | null>(null);
-  const lastSpokenSceneRef = useRef<string | null>(null);
   const submitRef = useRef<(message: string) => void>(() => {});
   const startWakeRef = useRef<() => void>(() => {});
   const startStopSpeechRef = useRef<() => void>(() => {});
@@ -934,23 +870,12 @@ function AssistantPage(props: FeaturePagesProps) {
     try {
       let answer: string;
       let answerToSpeak: string;
-      let sceneSignature: string | null = null;
 
       if (isSensorQuestion(message) && !isSceneQuestion(message)) {
         answer = sensorContext.distanceCm === null
           ? sensorContext.text
           : `${sensorContext.text} This is one forward measurement and does not identify a particular object or establish whether a route is safe.`;
         answerToSpeak = answer;
-      } else if (canSummarizeSceneLocally(message)) {
-        if (!visionState.model_ready || !visionState.camera_connected) {
-          throw new Error(visionState.error ?? "Start the laptop camera on the AI Vision page to ask about objects.");
-        }
-        const summary = summarizeScene(visionState.detections, message, sensorContext);
-        answer = summary.answer;
-        sceneSignature = summary.signature;
-        answerToSpeak = props.preferences.voiceEnabled && lastSpokenSceneRef.current === sceneSignature
-          ? `The camera detections are unchanged since my last spoken report. ${sensorContext.distanceCm === null ? sensorContext.text : `${sensorContext.text} It is not matched to a particular camera object.`}`
-          : answer;
       } else {
         let imageDataUrl: string | undefined;
         let detectionContext = "";
@@ -964,7 +889,9 @@ function AssistantPage(props: FeaturePagesProps) {
               .join("; ") || "no supported objects detected"}. These image positions are not physical distances.`
             : " The supplied image is the previously captured frame; no current live detections are available.";
         }
-        const context = `${sensorContext.text}. ${locationContext}. Last navigation instruction: ${lastInstruction || "unavailable"}.${detectionContext}`;
+        const context = imageDataUrl
+          ? `${sensorContext.text}.${detectionContext}`
+          : `${sensorContext.text}. ${locationContext}. Last navigation instruction: ${lastInstruction || "unavailable"}.`;
         const response = await fetch("/api/assistant", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -983,7 +910,6 @@ function AssistantPage(props: FeaturePagesProps) {
 
       setMessages((current) => [...current, { role: "assistant", text: answer }]);
       speak(answerToSpeak);
-      if (sceneSignature && props.preferences.voiceEnabled) lastSpokenSceneRef.current = sceneSignature;
       if (wakeEnabledRef.current && props.preferences.voiceEnabled) {
         stopSpeechTimerRef.current = window.setTimeout(() => startStopSpeechRef.current(), 250);
       }
@@ -1209,7 +1135,7 @@ function AssistantPage(props: FeaturePagesProps) {
       <div className="feature-intro">
         <p className="eyebrow">VOICE · AI CHAT</p>
         <h2>Assistant</h2>
-        <p>Ask by voice with “Hey SAFETRIX” or tap the microphone. Common scene and sensor questions use current readings; detailed visual questions use the configured AI provider.</p>
+        <p>Ask by voice with “Hey SAFETRIX” or tap the microphone. Camera questions are analyzed using the live laptop-camera frame, or the last captured frame if the camera is off. Sensor-only questions use the live reading.</p>
       </div>
       <article className="feature-card assistant-card">
         <div className="assistant-context">
@@ -1218,13 +1144,13 @@ function AssistantPage(props: FeaturePagesProps) {
           <span><Camera size={15} />{visionState.camera_connected ? `${visionState.model} · live` : "Laptop camera off"}</span>
         </div>
         <label className="setting-row">
-          <span>Cloud model for detailed questions</span>
+          <span>Text model for non-camera questions</span>
           <select value={model} onChange={(event) => {
             const selectedModel = event.target.value;
             if (selectedModel === GEMINI_MODEL || selectedModel === DEEPSEEK_MODEL) setModel(selectedModel);
           }} disabled={busy}>
             <option value={DEEPSEEK_MODEL}>DeepSeek V4 Flash · faster</option>
-            <option value={GEMINI_MODEL}>Gemini 2.5 Pro · vision</option>
+            <option value={GEMINI_MODEL}>Gemini 2.5 Flash · vision</option>
           </select>
         </label>
         <div className="button-row">
@@ -1248,7 +1174,7 @@ function AssistantPage(props: FeaturePagesProps) {
           {busy ? "Thinking…" : speaking ? "Speaking…" : voiceMode === "wake" ? wakePrompt : voiceMode === "tap" ? "Listening for your question…" : "Microphone off"}
         </div>
         {voiceMode === "tap" && <InfoMessage>Speak your question; SAFETRIX will submit it automatically when recognition finishes.</InfoMessage>}
-        <InfoMessage>Microphone access starts only after you enable listening and grant permission. While hands-free mode is active, say “stop speaking” to interrupt audio; the Stop speaking button is also available. Browser speech recognition may send audio to its provider for transcription. Object detection runs in this browser; detailed image answers require the server&apos;s MESH_API_KEY and may use account credits.</InfoMessage>
+        <InfoMessage>Microphone access starts only after you enable listening and grant permission. While hands-free mode is active, say “stop speaking” to interrupt audio; the Stop speaking button is also available. Browser speech recognition may send audio to its provider for transcription. Camera questions send the live frame—or the last captured frame if the camera is off—to Gemini 2.5 Flash through the server and require MESH_API_KEY; this may use account credits. Sensor-only questions do not send a camera frame.</InfoMessage>
         <div className="chat-log" aria-live="polite">
           {messages.length === 0 ? <div className="chat-empty"><Mic size={24} /><span>Try asking “What is my current obstacle distance?”</span></div> : messages.map((message, index) => <div className={`chat-message ${message.role}`} key={`${message.role}-${index}`}><strong>{message.role === "user" ? "You" : "SAFETRIX"}</strong><p>{message.text}</p></div>)}
           {busy && <div className="chat-pending" role="status">Thinking…</div>}

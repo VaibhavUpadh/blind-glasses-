@@ -7,7 +7,7 @@ interface AssistantRequest {
   model?: unknown;
 }
 
-const GEMINI_MODEL = "google/gemini-2.5-pro";
+const GEMINI_MODEL = "google/gemini-2.5-flash";
 const DEEPSEEK_MODEL = "deepseek/deepseek-v4-flash";
 
 function isAssistantModel(value: unknown): value is typeof GEMINI_MODEL | typeof DEEPSEEK_MODEL {
@@ -46,7 +46,7 @@ export async function POST(request: Request) {
   const userContent = imageDataUrl
     ? [
         { type: "text", text: `${body.message.trim()}\n\nCurrent device context (may be unavailable): ${contextText || "not provided"}` },
-        { type: "image_url", image_url: { url: imageDataUrl, detail: "low" } },
+        { type: "image_url", image_url: { url: imageDataUrl, detail: "high" } },
       ]
     : `${body.message.trim()}\n\nCurrent device context (may be unavailable): ${contextText || "not provided"}`;
 
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
           {
             role: "system",
             content:
-              "You are SAFETRIX, an experimental assistive technology assistant. Answer clearly and briefly for spoken use, usually in one to three short sentences. Never claim the system guarantees safety or replaces a white cane. Never invent sensor readings, detections, location, or navigation instructions. Treat supplied browser object detections as uncertain model outputs, and image positions (left/center/right) as positions in the image only, never physical distance. Treat the ultrasonic reading as a single forward distance only; it cannot identify a camera-detected object or tell whether turning is safe. For immediate hazards, defer to local sensor alerts. When describing an image, mention uncertainty and possible missed hazards.",
+              "You are SAFETRIX, an experimental assistive technology assistant. Answer clearly and briefly for spoken use, usually in one to three short sentences. When an image is attached, inspect it directly and describe the visible surroundings and relative positions; use browser detections only as supplementary, incomplete evidence. If the image is unclear, say so. Never invent objects, sensor readings, location, or navigation instructions. Image positions are not physical distances. The ultrasonic reading is a separate forward range; it cannot identify an object or tell whether turning is safe. Never claim the system guarantees safety or replaces a white cane. Mention uncertainty and possible missed hazards.",
           },
           { role: "user", content: userContent },
         ],

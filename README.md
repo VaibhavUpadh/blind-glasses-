@@ -10,10 +10,10 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
 - **AI Vision:** Browser-side TensorFlow.js COCO-SSD webcam detection with tracked, labelled bounding boxes; the forward ESP32 range stays separate and appears as its own camera overlay.
-- **Assistant:** Voice-only tap-to-talk and opt-in “Hey SAFETRIX” questions; common object and sensor questions use current readings, with spoken answers and a stop-speaking control.
+- **Assistant:** Voice-only tap-to-talk and opt-in “Hey SAFETRIX” questions; camera questions use the current laptop-camera frame with Gemini vision, while sensor-only questions use the live reading. Answers are spoken and can be interrupted.
 - **Settings:** Locally saved obstacle thresholds, voice controls, language, and optional emergency phone shortcut.
 
-Navigation uses OpenStreetMap search and OpenRouteService walking directions through its current `api.heigit.org` endpoint. Common scene and sensor answers are generated from live local data. Detailed image questions and general cloud AI answers use the Mesh API with Gemini 2.5 Pro or DeepSeek V4 Flash and require `MESH_API_KEY`; walking directions require `ORS_API_KEY`. Missing keys and unavailable services produce explicit errors rather than mock results.
+Navigation uses OpenStreetMap search and OpenRouteService walking directions through its current `api.heigit.org` endpoint. Camera and scene questions send the live or last captured frame plus browser detections to Gemini 2.5 Flash through the Mesh API; this requires `MESH_API_KEY` and may incur provider charges. Sensor-only answers use current local readings. Other text questions use the selected Mesh model. Walking directions require `ORS_API_KEY`. Missing keys and unavailable services produce explicit errors rather than mock results.
 The Assistant supports opt-in “Hey SAFETRIX” listening and tap-to-talk in browsers that provide speech recognition. Listening requires microphone permission and an open, active page; browser speech recognition may send audio to the browser provider for transcription and may require internet. SAFETRIX does not store microphone recordings. Spoken answers use the browser’s speech output device, so connect/select headphones in the device or browser settings.
 Browser threshold settings affect the web dashboard and voice alerts only; the ESP32 firmware's local buzzer thresholds are configured in the sketch.
 
@@ -28,7 +28,7 @@ Open `http://localhost:3000`. Web Serial and Web Bluetooth require a supported b
 
 ### Browser AI vision
 
-Open **AI Vision** and select **Start laptop camera**; the browser asks for camera permission and runs TensorFlow.js COCO-SSD detection with lightweight box tracking. The first start downloads the model from TensorFlow's model host and requires internet. No Python service or local-network permission is needed. Camera frames remain in the browser for detection; a frame is sent to Mesh only when a detailed visual question explicitly needs cloud analysis. COCO-SSD does not recognize every object (for example, doors), and image positions are not physical distances. The ESP32 reading is displayed as a separate forward measurement, never assigned to a detected object.
+Open **AI Vision** and select **Start laptop camera**; the browser asks for camera permission and runs TensorFlow.js COCO-SSD detection with lightweight box tracking. The first start downloads the model from TensorFlow's model host and requires internet. No Python service or local-network permission is needed. Camera frames stay in the browser for detection and are sent to Gemini 2.5 Flash through Mesh when you ask a camera or surroundings question. If the camera is off, the last manually captured frame is used when available. COCO-SSD detections supplement the AI's image analysis and do not recognize every object (for example, doors). Image positions are not physical distances. The ESP32 reading is displayed as a separate forward measurement, never assigned to a detected object.
 
 ## Server environment
 
@@ -38,7 +38,7 @@ Copy `.env.example` to `.env.local` and add keys only on the server:
 cp .env.example .env.local
 ```
 
-- `MESH_API_KEY`: Enables detailed visual and general assistant requests through Mesh API. Gemini 2.5 Pro is used for image requests; DeepSeek V4 Flash is the default text model. Browser scene summaries and direct sensor-distance responses do not require this key.
+- `MESH_API_KEY`: Enables AI analysis of camera questions through Gemini 2.5 Flash and general text answers through Mesh. Sensor-only answers do not require this key.
 - `ORS_API_KEY`: Enables real walking routes through OpenRouteService.
 - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: Store short-lived remote sensor readings and queued commands.
 - `SAFETRIX_DEVICE_TOKEN`: A long random device credential embedded in the private ESP32 secrets header.
