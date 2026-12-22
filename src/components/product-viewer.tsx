@@ -4,6 +4,7 @@ import { Camera, Cpu, Radio, RotateCcw, RotateCw, Volume2, ZoomIn, ZoomOut } fro
 import { useEffect, useRef, useState } from "react";
 
 type PartId = "camera" | "ultrasonic" | "frame" | "electronics" | "voice";
+type FutureModuleId = "display" | "processor" | "audio" | "battery";
 type Target = [number, number, number];
 type ViewMode = "front" | "three-quarter" | "side" | "top" | "rear";
 
@@ -22,6 +23,10 @@ interface ViewerActions {
   focus: (target: Target) => void;
   view: (mode: ViewMode) => void;
   setAutoRotate: (enabled: boolean) => void;
+  setExplode: (amount: number) => void;
+  setFold: (amount: number) => void;
+  setLabelsVisible: (enabled: boolean) => void;
+  setFutureModule: (id: FutureModuleId, enabled: boolean) => void;
 }
 
 const parts: ProductPart[] = [
@@ -67,6 +72,13 @@ const parts: ProductPart[] = [
   },
 ];
 
+const futureModules: Array<{ id: FutureModuleId; title: string; detail: string }> = [
+  { id: "display", title: "Lens display", detail: "Illustrative HUD only" },
+  { id: "processor", title: "AI processor", detail: "Illustrative module only" },
+  { id: "audio", title: "Open-ear audio", detail: "Illustrative modules only" },
+  { id: "battery", title: "Battery pack", detail: "Illustrative module only" },
+];
+
 function roundedRectangle(THREE: typeof import("three"), width: number, height: number, radius: number) {
   const halfWidth = width / 2;
   const halfHeight = height / 2;
@@ -86,11 +98,21 @@ function roundedRectangle(THREE: typeof import("three"), width: number, height: 
 export default function ProductViewer() {
   const mountRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ViewerActions | null>(null);
+  const calloutRefs = useRef(new Map<PartId, HTMLButtonElement>());
   const [selectedPart, setSelectedPart] = useState(parts[0]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [autoRotate, setAutoRotate] = useState(false);
-  const [activeView, setActiveView] = useState<ViewMode>("three-quarter");
+  const [activeView, setActiveView] = useState<ViewMode | "custom">("three-quarter");
+  const [explodeAmount, setExplodeAmount] = useState(0);
+  const [foldAmount, setFoldAmount] = useState(0);
+  const [labelsVisible, setLabelsVisible] = useState(true);
+  const [enabledModules, setEnabledModules] = useState<Record<FutureModuleId, boolean>>({
+    display: false,
+    processor: false,
+    audio: false,
+    battery: false,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -99,6 +121,7 @@ export default function ProductViewer() {
     let controls: import("three/examples/jsm/controls/OrbitControls.js").OrbitControls | null = null;
     let resizeObserver: ResizeObserver | null = null;
     let cleanupPointerHandlers: (() => void) | null = null;
+    let cleanupControlStart: (() => void) | null = null;
     const geometries: import("three").BufferGeometry[] = [];
     const materials: import("three").Material[] = [];
 
@@ -137,6 +160,15 @@ export default function ProductViewer() {
         controls.maxPolarAngle = 2.8;
         controls.target.set(0, -0.02, -0.48);
         controls.update();
+        const onControlStart = () => {
+          setActiveView("custom");
+          if (controls?.autoRotate) {
+            controls.autoRotate = false;
+            setAutoRotate(false);
+          }
+        };
+        controls.addEventListener("start", onControlStart);
+        cleanupControlStart = () => controls?.removeEventListener("start", onControlStart);
 
         scene.add(new THREE.HemisphereLight(0xbdeeff, 0x18202d, 2.1));
         const keyLight = new THREE.DirectionalLight(0xffffff, 3.2);
@@ -185,37 +217,73 @@ export default function ProductViewer() {
 
         const glasses = new THREE.Group();
         scene.add(glasses);
+        const frontGroup = new THREE.Group();
+        const lensGroup = new THREE.Group();
+        const cameraGroup = new THREE.Group();
+        const sensorGroup = new THREE.Group();
+        const nosePadGroup = new THREE.Group();
+        const leftTemple = new THREE.Group();
+        const rightTemple = new THREE.Group();
+        glasses.add(frontGroup, lensGroup, cameraGroup, sensorGroup, nosePadGroup, leftTemple, rightTemple);
+        cameraGroup.position.set(-0.1, 0.34, 0.12);
+        sensorGroup.position.set(0.17, -0.08, 0.12);
+
+        const makeMesh = (
+          geometry: import("three").BufferGeometry,
+          material: import("three").Material,
+          parent: import("three").Group,
+          position: Target = [0, 0, 0],
+          partId?: PartId,
+        ) => {
+          geometries.push(geometry);
+          const mesh = new THREE.Mesh(geometry, material);
+          mesh.position.set(...position);
+          if (partId) mesh.userData.partId = partId;
+          parent.add(mesh);
+          return mesh;
+        };
 
         for (const centerX of [-0.48, 0.48]) {
-          const lensShape = roundedRectangle(THREE, 0.72, 0.44, 0.13);
-          const lens = new THREE.Mesh(new THREE.ShapeGeometry(lensShape, 12), lensMaterial);
-          geometries.push(lens.geometry);
-          lens.position.set(centerX, 0, -0.015);
-          lens.userData.partId = "frame";
-          glasses.add(lens);
+          const frameShape = roundedRectangle(THREE, 0.92, 0.58, 0.17);
+          frameShape.holes.push(roundedRectangle(THREE, 0.76, 0.42, 0.12));
+          const frameGeometry = new THREE.ExtrudeGeometry(frameShape, {
+            depth: 0.075,
+            bevelEnabled: true,
+            bevelThickness: 0.018,
+            bevelSize: 0.012,
+            bevelSegments: 3,
+            curveSegments: 12,
+          });
+          makeMesh(frameGeometry, frameMaterial, frontGroup, [centerX, 0, 0], "frame");
 
-          const frameShape = roundedRectangle(THREE, 0.86, 0.56, 0.16);
-          const rimPoints = frameShape.getPoints(8).map((point) => new THREE.Vector3(point.x + centerX, point.y, 0.025));
-          const rimCurve = new THREE.CatmullRomCurve3(rimPoints, true, "centripetal");
-          const rim = new THREE.Mesh(new THREE.TubeGeometry(rimCurve, 96, 0.035, 10, true), frameMaterial);
-          geometries.push(rim.geometry);
-          rim.userData.partId = "frame";
-          glasses.add(rim);
+          const lensShape = roundedRectangle(THREE, 0.73, 0.39, 0.11);
+          makeMesh(new THREE.ShapeGeometry(lensShape, 12), lensMaterial, lensGroup, [centerX, 0, -0.015], "frame");
 
-          const innerAccentShape = roundedRectangle(THREE, 0.75, 0.47, 0.135);
-          const accentPoints = innerAccentShape.getPoints(8).map((point) => new THREE.Vector3(point.x + centerX, point.y, 0.015));
-          const accentCurve = new THREE.CatmullRomCurve3(accentPoints, true, "centripetal");
-          const accent = new THREE.Mesh(new THREE.TubeGeometry(accentCurve, 80, 0.012, 6, true), hingeMaterial);
-          geometries.push(accent.geometry);
-          accent.userData.partId = "frame";
-          glasses.add(accent);
+          const hinge = makeMesh(
+            new THREE.CylinderGeometry(0.055, 0.055, 0.13, 20),
+            hingeMaterial,
+            frontGroup,
+            [centerX * 1.82, 0.02, -0.015],
+            "frame",
+          );
+          hinge.rotation.z = Math.PI / 2;
         }
+
+        makeMesh(
+          new THREE.ExtrudeGeometry(roundedRectangle(THREE, 0.24, 0.16, 0.07), { depth: 0.09, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.012, bevelSegments: 2 }),
+          frameMaterial,
+          frontGroup,
+          [0, 0.015, 0],
+          "frame",
+        );
+        makeMesh(new THREE.BoxGeometry(1.72, 0.1, 0.105), frameMaterial, frontGroup, [0, 0.315, -0.01], "frame");
 
         const tube = (
           points: [number, number, number][],
           radius: number,
           material: import("three").Material,
           partId: PartId = "frame",
+          parent: import("three").Group = glasses,
         ) => {
           const curve = new THREE.CatmullRomCurve3(
             points.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
@@ -226,79 +294,97 @@ export default function ProductViewer() {
           geometries.push(geometry);
           const mesh = new THREE.Mesh(geometry, material);
           mesh.userData.partId = partId;
-          glasses.add(mesh);
+          parent.add(mesh);
           return mesh;
         };
 
-        tube([[-0.06, 0.08, 0.025], [-0.025, 0.15, 0.035], [0.025, 0.15, 0.035], [0.06, 0.08, 0.025]], 0.035, frameMaterial);
-        tube([[-0.12, -0.08, -0.02], [-0.16, -0.18, -0.05], [-0.23, -0.2, -0.08]], 0.018, hingeMaterial);
-        tube([[0.12, -0.08, -0.02], [0.16, -0.18, -0.05], [0.23, -0.2, -0.08]], 0.018, hingeMaterial);
-
+        tube([[-0.06, 0.06, 0.025], [-0.025, 0.14, 0.035], [0.025, 0.14, 0.035], [0.06, 0.06, 0.025]], 0.026, frameMaterial, "frame", frontGroup);
+        tube([[-0.12, -0.08, -0.06], [-0.16, -0.18, -0.12], [-0.23, -0.2, -0.14]], 0.012, hingeMaterial, "frame", nosePadGroup);
+        tube([[0.12, -0.08, -0.06], [0.16, -0.18, -0.12], [0.23, -0.2, -0.14]], 0.012, hingeMaterial, "frame", nosePadGroup);
         for (const side of [-1, 1]) {
-          tube(
-            [
-              [side * 0.88, 0.01, 0],
-              [side * 1.02, 0, -0.24],
-              [side * 1.01, -0.015, -0.68],
-              [side * 0.94, -0.07, -1.05],
-              [side * 0.84, -0.18, -1.31],
-            ],
-            0.052,
-            frameMaterial,
+          const nosePad = makeMesh(
+            new THREE.SphereGeometry(0.07, 18, 12),
+            lensMaterial,
+            nosePadGroup,
+            [side * 0.18, -0.2, -0.15],
             "frame",
           );
-
-          const hingeGeometry = new THREE.CylinderGeometry(0.065, 0.065, 0.13, 20);
-          geometries.push(hingeGeometry);
-          const hinge = new THREE.Mesh(hingeGeometry, hingeMaterial);
-          hinge.rotation.z = Math.PI / 2;
-          hinge.position.set(side * 0.87, 0.01, 0.01);
-          hinge.userData.partId = "frame";
-          glasses.add(hinge);
+          nosePad.scale.set(0.66, 1.35, 0.42);
         }
 
-        const cameraHousing = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.12, 0.12), frameMaterial);
-        geometries.push(cameraHousing.geometry);
-        cameraHousing.position.set(-0.1, 0.31, 0.045);
-        cameraHousing.userData.partId = "camera";
-        glasses.add(cameraHousing);
+        for (const [side, temple] of [[-1, leftTemple], [1, rightTemple]] as const) {
+          temple.position.set(side * 0.88, 0.02, -0.02);
+          tube(
+            [
+              [0, 0, 0],
+              [side * 0.12, -0.005, -0.24],
+              [side * 0.12, -0.018, -0.63],
+              [side * 0.08, -0.065, -1.02],
+              [side * 0.01, -0.17, -1.26],
+            ],
+            0.046,
+            frameMaterial,
+            "frame",
+            temple,
+          );
+          if (side > 0) {
+            makeMesh(new THREE.BoxGeometry(0.13, 0.09, 0.43), hingeMaterial, temple, [0.02, 0.015, -0.52], "electronics");
+            makeMesh(new THREE.BoxGeometry(0.018, 0.045, 0.16), blueMaterial, temple, [0.09, 0.045, -0.5], "electronics");
+          }
+        }
 
-        const cameraLensGeometry = new THREE.CylinderGeometry(0.048, 0.048, 0.025, 24);
-        geometries.push(cameraLensGeometry);
-        const cameraLens = new THREE.Mesh(cameraLensGeometry, glassMaterial);
+        makeMesh(new THREE.BoxGeometry(0.25, 0.105, 0.15), frameMaterial, cameraGroup, [0, 0, 0], "camera");
+        const cameraLens = makeMesh(new THREE.CylinderGeometry(0.055, 0.055, 0.035, 28), glassMaterial, cameraGroup, [0, 0, 0.09], "camera");
         cameraLens.rotation.x = Math.PI / 2;
-        cameraLens.position.set(-0.1, 0.31, 0.115);
-        cameraLens.userData.partId = "camera";
-        glasses.add(cameraLens);
+        makeMesh(new THREE.CircleGeometry(0.02, 18), blueMaterial, cameraGroup, [0, 0.012, 0.112], "camera");
 
-        const cameraGlintGeometry = new THREE.CircleGeometry(0.018, 20);
-        geometries.push(cameraGlintGeometry);
-        const cameraGlint = new THREE.Mesh(cameraGlintGeometry, blueMaterial);
-        cameraGlint.position.set(-0.1, 0.31, 0.132);
-        cameraGlint.userData.partId = "camera";
-        glasses.add(cameraGlint);
+        makeMesh(new THREE.CylinderGeometry(0.105, 0.105, 0.055, 28), hingeMaterial, sensorGroup, [0, 0, 0], "ultrasonic").rotation.x = Math.PI / 2;
+        makeMesh(new THREE.CircleGeometry(0.074, 28), glassMaterial, sensorGroup, [0, 0, 0.033], "ultrasonic");
+        for (const radius of [0.052, 0.03]) {
+          makeMesh(new THREE.TorusGeometry(radius, 0.006, 7, 28), blueMaterial, sensorGroup, [0, 0, 0.04], "ultrasonic");
+        }
 
-        const sensorRingGeometry = new THREE.CylinderGeometry(0.09, 0.09, 0.055, 28);
-        geometries.push(sensorRingGeometry);
-        const sensorRing = new THREE.Mesh(sensorRingGeometry, hingeMaterial);
-        sensorRing.rotation.x = Math.PI / 2;
-        sensorRing.position.set(0.17, -0.08, 0.055);
-        sensorRing.userData.partId = "ultrasonic";
-        glasses.add(sensorRing);
+        const futureMaterial = new THREE.MeshStandardMaterial({
+          color: 0xf0b44d,
+          emissive: 0x9b580c,
+          emissiveIntensity: 0.35,
+          metalness: 0.45,
+          roughness: 0.32,
+          transparent: true,
+          opacity: 0.86,
+        });
+        materials.push(futureMaterial);
+        const moduleGroups: Record<FutureModuleId, import("three").Group[]> = {
+          display: [new THREE.Group()],
+          processor: [new THREE.Group()],
+          audio: [new THREE.Group(), new THREE.Group()],
+          battery: [new THREE.Group()],
+        };
+        lensGroup.add(moduleGroups.display[0]);
+        frontGroup.add(moduleGroups.processor[0]);
+        leftTemple.add(moduleGroups.battery[0], moduleGroups.audio[0]);
+        rightTemple.add(moduleGroups.audio[1]);
+        makeMesh(new THREE.BoxGeometry(0.29, 0.18, 0.012), futureMaterial, moduleGroups.display[0], [0.22, 0.02, 0.045]);
+        makeMesh(new THREE.BoxGeometry(0.3, 0.11, 0.18), futureMaterial, moduleGroups.processor[0], [-0.08, 0.42, 0]);
+        for (const audioGroup of moduleGroups.audio) {
+          makeMesh(new THREE.CylinderGeometry(0.07, 0.07, 0.045, 20), futureMaterial, audioGroup, [0, -0.03, -0.68]);
+        }
+        makeMesh(new THREE.BoxGeometry(0.1, 0.11, 0.3), futureMaterial, moduleGroups.battery[0], [-0.03, -0.01, -0.7]);
+        for (const groups of Object.values(moduleGroups)) {
+          for (const group of groups) group.visible = false;
+        }
 
-        const sensorFaceGeometry = new THREE.CircleGeometry(0.062, 28);
-        geometries.push(sensorFaceGeometry);
-        const sensorFace = new THREE.Mesh(sensorFaceGeometry, glassMaterial);
-        sensorFace.position.set(0.17, -0.08, 0.09);
-        sensorFace.userData.partId = "ultrasonic";
-        glasses.add(sensorFace);
-
-        const ledGeometry = new THREE.SphereGeometry(0.028, 16, 12);
-        geometries.push(ledGeometry);
-        const led = new THREE.Mesh(ledGeometry, blueMaterial);
-        led.position.set(0.98, 0.075, -0.25);
-        led.userData.partId = "frame";
-        glasses.add(led);
+        const explodeParts = [
+          { group: lensGroup, offset: new THREE.Vector3(0, 0, 0.34) },
+          { group: cameraGroup, offset: new THREE.Vector3(0, 0.26, 0.26) },
+          { group: sensorGroup, offset: new THREE.Vector3(0, -0.22, 0.32) },
+          { group: nosePadGroup, offset: new THREE.Vector3(0, -0.3, -0.12) },
+          { group: leftTemple, offset: new THREE.Vector3(-0.18, 0.04, -0.13) },
+          { group: rightTemple, offset: new THREE.Vector3(0.18, 0.04, -0.13) },
+        ].map((part) => ({ ...part, base: part.group.position.clone() }));
+        let explodeAmount = 0;
+        let foldAmount = 0;
+        let labelsOn = true;
 
         const raycaster = new THREE.Raycaster();
         const pointer = new THREE.Vector2();
@@ -395,11 +481,45 @@ export default function ProductViewer() {
           setAutoRotate: (enabled) => {
             if (controls) controls.autoRotate = enabled;
           },
+          setExplode: (amount) => {
+            explodeAmount = amount;
+          },
+          setFold: (amount) => {
+            foldAmount = amount;
+          },
+          setLabelsVisible: (enabled) => {
+            labelsOn = enabled;
+          },
+          setFutureModule: (id, enabled) => {
+            for (const group of moduleGroups[id]) group.visible = enabled;
+          },
         };
 
         const render = () => {
           if (!renderer || !controls) return;
+          for (const part of explodeParts) {
+            part.group.position.copy(part.base).addScaledVector(part.offset, explodeAmount);
+          }
+          leftTemple.rotation.y = -foldAmount * 1.25;
+          rightTemple.rotation.y = foldAmount * 1.25;
           controls.update();
+          scene.updateMatrixWorld(true);
+          for (const part of parts) {
+            const label = calloutRefs.current.get(part.id);
+            if (!label) continue;
+            const point = new THREE.Vector3(...part.target);
+            glasses.localToWorld(point);
+            point.project(camera);
+            const isVisible = labelsOn && point.z >= -1 && point.z <= 1
+              && point.x >= -1.05 && point.x <= 1.05
+              && point.y >= -1.05 && point.y <= 1.05;
+            label.style.display = isVisible ? "block" : "none";
+            if (isVisible) {
+              const x = (point.x * 0.5 + 0.5) * mount.clientWidth;
+              const y = (-point.y * 0.5 + 0.5) * mount.clientHeight;
+              label.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+            }
+          }
           renderer.render(scene, camera);
           animationFrame = window.requestAnimationFrame(render);
         };
@@ -421,6 +541,7 @@ export default function ProductViewer() {
       resizeObserver?.disconnect();
       controls?.dispose();
       cleanupPointerHandlers?.();
+      cleanupControlStart?.();
       actionsRef.current = null;
       for (const geometry of geometries) geometry.dispose();
       for (const material of materials) material.dispose();
@@ -438,6 +559,24 @@ export default function ProductViewer() {
     <div className="product-viewer-card">
       <div className="product-stage">
         <div ref={mountRef} className="product-canvas" aria-label="Rotatable illustrative 3D model of SAFETRIX glasses" />
+        <div className="product-callout-layer" aria-label="Interactive component callouts">
+          {parts.map((part) => (
+            <button
+              key={part.id}
+              type="button"
+              ref={(element) => {
+                if (element) calloutRefs.current.set(part.id, element);
+                else calloutRefs.current.delete(part.id);
+              }}
+              className={selectedPart.id === part.id ? "product-callout active" : "product-callout"}
+              style={{ display: "none" }}
+              onClick={() => selectPart(part)}
+              aria-label={`Inspect ${part.title}`}
+            >
+              {part.title}
+            </button>
+          ))}
+        </div>
         <div className="product-stage-badge">ILLUSTRATIVE CONCEPT · NOT CAD</div>
         <div className="product-view-presets" aria-label="Choose model view">
           {([
@@ -492,6 +631,52 @@ export default function ProductViewer() {
         <div className="product-stage-hint">Drag to rotate · pinch or scroll to zoom · select a view above</div>
       </div>
       <p className="product-model-disclaimer">Illustrative external shape reconstructed from the supplied poster; it does not represent confirmed dimensions or internal hardware.</p>
+      <div className="product-model-adjustments">
+        <label className="product-range-control">
+          <span><strong>Exploded parts</strong><output>{Math.round(explodeAmount * 100)}%</output></span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            value={explodeAmount}
+            disabled={loading}
+            onChange={(event) => {
+              const amount = Number(event.target.value);
+              setExplodeAmount(amount);
+              actionsRef.current?.setExplode(amount);
+            }}
+          />
+        </label>
+        <label className="product-range-control">
+          <span><strong>Fold temples</strong><output>{Math.round(foldAmount * 100)}%</output></span>
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            value={foldAmount}
+            disabled={loading}
+            onChange={(event) => {
+              const amount = Number(event.target.value);
+              setFoldAmount(amount);
+              actionsRef.current?.setFold(amount);
+            }}
+          />
+        </label>
+        <label className="product-label-toggle">
+          <input
+            type="checkbox"
+            checked={labelsVisible}
+            disabled={loading}
+            onChange={(event) => {
+              setLabelsVisible(event.target.checked);
+              actionsRef.current?.setLabelsVisible(event.target.checked);
+            }}
+          />
+          <span>Show model callouts</span>
+        </label>
+      </div>
       <div className="product-part-list" aria-label="Explore product components">
         {parts.map((part) => {
           const Icon = part.icon;
@@ -512,6 +697,29 @@ export default function ProductViewer() {
       <div className="product-part-detail" aria-live="polite">
         <div><strong>{selectedPart.title}</strong><span>{selectedPart.status}</span></div>
         <p>{selectedPart.description}</p>
+      </div>
+      <div className="product-future-modules">
+        <div className="product-future-heading">
+          <strong>Future module previews</strong>
+          <span>Visual concepts only · not installed hardware</span>
+        </div>
+        <div className="product-future-toggles">
+          {futureModules.map((module) => (
+            <label key={module.id} className={enabledModules[module.id] ? "product-future-toggle active" : "product-future-toggle"}>
+              <input
+                type="checkbox"
+                checked={enabledModules[module.id]}
+                disabled={loading}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  setEnabledModules((current) => ({ ...current, [module.id]: enabled }));
+                  actionsRef.current?.setFutureModule(module.id, enabled);
+                }}
+              />
+              <span><strong>{module.title}</strong><small>{module.detail}</small></span>
+            </label>
+          ))}
+        </div>
       </div>
     </div>
   );

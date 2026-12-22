@@ -33,7 +33,7 @@ Open **AI Vision** and select **Start laptop camera**; the browser asks for came
 
 ### Product concept viewer
 
-Open **Product** to rotate or zoom the illustrative glasses model with mouse or touch, select front/side/top/rear views, or tap a component callout. The model is original Three.js geometry based on the supplied concept poster; the poster's HTML contains procedural demo geometry and simulated data, not a reusable GLB/CAD asset. Prototype features and future-scope modules are shown separately. Dimensions, materials, weight, battery life, internal layout, and price are not verified; provide a real GLB/GLTF or CAD export for a dimensionally accurate product model.
+Open **Product** to rotate or zoom the illustrative glasses model with mouse or touch, select front/side/top/rear views, fold the temples, separate components in an exploded view, or tap a 3D callout. Optional amber add-ons are explicitly visual previews of future modules; they do not simulate device functions. The model is original Three.js geometry based on the supplied concept poster; the poster's HTML contains procedural demo geometry and simulated data, not a reusable GLB/CAD asset. Prototype features and future-scope modules are shown separately. Dimensions, materials, weight, battery life, internal layout, and price are not verified; provide a real GLB/GLTF or CAD export for a dimensionally accurate product model.
 
 ## Server environment
 
