@@ -10,6 +10,7 @@ SAFETRIX is an experimental control centre for assistive smart glasses. It is no
 - **Obstacles:** Session distance chart and configurable warning thresholds. Alerts are local to the browser/ESP32; no AI request is used for immediate alerts.
 - **Navigation:** Permission-based GPS, destination search, walking route requests, route steps, and spoken upcoming directions.
 - **AI Vision:** Browser-side TensorFlow.js COCO-SSD webcam detection with tracked, labelled bounding boxes; the forward ESP32 range stays separate and appears as its own camera overlay.
+- **Product:** Interactive Three.js glasses concept with touch/mouse rotation, zoom, preset views, and selectable component callouts. This is illustrative geometry, not a production CAD model.
 - **Assistant:** Voice-only tap-to-talk and opt-in “Hey SAFETRIX” questions; camera questions use the current laptop-camera frame with Gemini vision, while sensor-only questions use the live reading. Answers are spoken and can be interrupted.
 - **Settings:** Locally saved obstacle thresholds, voice controls, language, and optional emergency phone shortcut.
 
@@ -29,6 +30,10 @@ Open `http://localhost:3000`. Web Serial and Web Bluetooth require a supported b
 ### Browser AI vision
 
 Open **AI Vision** and select **Start laptop camera**; the browser asks for camera permission and runs TensorFlow.js COCO-SSD detection with lightweight box tracking. The first start downloads the model from TensorFlow's model host and requires internet. No Python service or local-network permission is needed. Camera frames stay in the browser for detection and are sent to Gemini 2.5 Flash through Mesh when you ask a camera or surroundings question. If the camera is off, the last manually captured frame is used when available. COCO-SSD detections supplement the AI's image analysis and do not recognize every object (for example, doors). Image positions are not physical distances. The ESP32 reading is displayed as a separate forward measurement, never assigned to a detected object.
+
+### Product concept viewer
+
+Open **Product** to rotate or zoom the illustrative glasses model with mouse or touch, select front/side/top/rear views, or tap a component callout. The model is original Three.js geometry based on the supplied concept poster; the poster's HTML contains procedural demo geometry and simulated data, not a reusable GLB/CAD asset. Prototype features and future-scope modules are shown separately. Dimensions, materials, weight, battery life, internal layout, and price are not verified; provide a real GLB/GLTF or CAD export for a dimensionally accurate product model.
 
 ## Server environment
 

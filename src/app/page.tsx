@@ -7,6 +7,7 @@ import {
   ChevronRight,
   CircleGauge,
   Cpu,
+  Eye,
   Mic,
   Navigation,
   Radio,
@@ -35,6 +36,7 @@ const navItems = [
   { label: "Obstacles", icon: ShieldAlert },
   { label: "Navigation", icon: Navigation },
   { label: "AI Vision", icon: Camera },
+  { label: "Product", icon: Eye },
   { label: "Assistant", icon: Mic },
   { label: "Settings", icon: Settings },
 ];
@@ -389,6 +391,7 @@ export default function Home() {
     Obstacles: "Obstacle monitoring",
     Navigation: "Navigation",
     "AI Vision": "AI Vision",
+    Product: "SAFETRIX 3D product concept",
     Assistant: "Voice assistant",
     Settings: "Settings",
   };

@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import {
   useCallback,
   useEffect,
@@ -45,6 +46,10 @@ import {
   useBrowserVision,
   type BrowserVisionDetection,
 } from "@/components/browser-vision";
+
+const ProductViewer3D = dynamic(() => import("@/components/product-viewer"), {
+  ssr: false,
+});
 
 export interface DistancePoint {
   receivedAt: number;
@@ -1245,9 +1250,49 @@ function FeaturePageContent(props: FeaturePagesProps) {
   if (props.activeTab === "Obstacles") return <ObstaclesPage {...props} />;
   if (props.activeTab === "Navigation") return <NavigationPage {...props} />;
   if (props.activeTab === "AI Vision") return <VisionPage {...props} />;
+  if (props.activeTab === "Product") return <ProductPage />;
   if (props.activeTab === "Assistant") return <AssistantPage {...props} />;
   if (props.activeTab === "Settings") return <SettingsPage {...props} />;
   return null;
+}
+
+function ProductPage() {
+  return (
+    <section className="feature-page product-page">
+      <div className="feature-intro">
+        <p className="eyebrow">INTERACTIVE PRODUCT CONCEPT</p>
+        <h2>Explore SAFETRIX</h2>
+        <p>Rotate and zoom the glasses, then select a component to learn what is in the current prototype and what is only planned.</p>
+      </div>
+      <ProductViewer3D />
+      <div className="product-spec-grid">
+        <article className="product-spec-card">
+          <span className="product-spec-status prototype">Prototype today</span>
+          <h3>Current working setup</h3>
+          <ul>
+            <li>Browser-based laptop-camera object detection</li>
+            <li>ESP32 ultrasonic forward-distance reading</li>
+            <li>Voice questions and spoken answers through the laptop</li>
+            <li>USB, Bluetooth LE, and supported Wi-Fi connections</li>
+          </ul>
+          <p>These are prototype components and software features; they are not yet all integrated into the glasses frame.</p>
+        </article>
+        <article className="product-spec-card future">
+          <span className="product-spec-status planned">Future scope · not implemented</span>
+          <h3>Modular upgrade concepts</h3>
+          <ul>
+            <li>Onboard display or heads-up display</li>
+            <li>Compact glasses-mounted AI processor</li>
+            <li>Integrated open-ear speakers and microphone</li>
+            <li>Battery module designed for all-day use</li>
+            <li>Dedicated camera and electronics inside the frame</li>
+          </ul>
+          <p>The poster does not establish exact dimensions, materials, weight, battery life, or final component placement.</p>
+        </article>
+      </div>
+      <p className="product-price-note">The poster’s ₹8,999 price is shown as a proposed price only; it is not independently verified or represented as a confirmed retail offer.</p>
+    </section>
+  );
 }
 
 export default function FeaturePages(props: FeaturePagesProps) {
